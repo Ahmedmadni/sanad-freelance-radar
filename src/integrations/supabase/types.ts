@@ -18,21 +18,22 @@ export type Database = {
         Row: {
           enabled: boolean
           sends_per_day: number
-          sources: Json
+          sources: NonNullable<Json>
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           enabled?: boolean
           sends_per_day?: number
-          sources?: Json
+          sources?: NonNullable<Json>
           updated_at?: string
           user_id: string
         }
         Update: {
           enabled?: boolean
           sends_per_day?: number
-          sources?: Json
+          sources?: NonNullable<Json>
           updated_at?: string
           user_id?: string
         }
@@ -50,6 +51,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           error?: string | null
           finished_at?: string | null
@@ -92,6 +94,7 @@ export type Database = {
           user_id: string
           work_mode: string | null
         }
+        ComputedFields: never
         Insert: {
           budget_max?: number
           budget_min?: number
