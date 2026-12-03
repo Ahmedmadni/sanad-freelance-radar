@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as FeedRouteImport } from './routes/feed'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ApiRadarCronRouteImport } from './routes/api/radar-cron'
+import { Route as ApiPublicRadarCronRouteImport } from './routes/api/public/radar-cron'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,18 +35,25 @@ const ApiRadarCronRoute = ApiRadarCronRouteImport.update({
   path: '/api/radar-cron',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicRadarCronRoute = ApiPublicRadarCronRouteImport.update({
+  id: '/api/public/radar-cron',
+  path: '/api/public/radar-cron',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/feed': typeof FeedRoute
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
+  '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/feed': typeof FeedRoute
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
+  '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,21 @@ export interface FileRoutesById {
   '/feed': typeof FeedRoute
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
+  '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/feed' | '/settings' | '/api/radar-cron'
+  fullPaths:
+    '/' | '/feed' | '/settings' | '/api/radar-cron' | '/api/public/radar-cron'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/feed' | '/settings' | '/api/radar-cron'
-  id: '__root__' | '/' | '/feed' | '/settings' | '/api/radar-cron'
+  to: '/' | '/feed' | '/settings' | '/api/radar-cron' | '/api/public/radar-cron'
+  id:
+    | '__root__'
+    | '/'
+    | '/feed'
+    | '/settings'
+    | '/api/radar-cron'
+    | '/api/public/radar-cron'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +83,7 @@ export interface RootRouteChildren {
   FeedRoute: typeof FeedRoute
   SettingsRoute: typeof SettingsRoute
   ApiRadarCronRoute: typeof ApiRadarCronRoute
+  ApiPublicRadarCronRoute: typeof ApiPublicRadarCronRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +116,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRadarCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/radar-cron': {
+      id: '/api/public/radar-cron'
+      path: '/api/public/radar-cron'
+      fullPath: '/api/public/radar-cron'
+      preLoaderRoute: typeof ApiPublicRadarCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +131,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeedRoute: FeedRoute,
   SettingsRoute: SettingsRoute,
   ApiRadarCronRoute: ApiRadarCronRoute,
+  ApiPublicRadarCronRoute: ApiPublicRadarCronRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
