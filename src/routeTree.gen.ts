@@ -14,6 +14,7 @@ import { Route as FeedRouteImport } from './routes/feed'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ApiRadarCronRouteImport } from './routes/api/radar-cron'
 import { Route as ApiPublicRadarCronRouteImport } from './routes/api/public/radar-cron'
+import { Route as ApiPublicRadarDelayCheckRouteImport } from './routes/api/public/radar-delay-check'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,12 @@ const ApiPublicRadarCronRoute = ApiPublicRadarCronRouteImport.update({
   path: '/api/public/radar-cron',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicRadarDelayCheckRoute =
+  ApiPublicRadarDelayCheckRouteImport.update({
+    id: '/api/public/radar-delay-check',
+    path: '/api/public/radar-delay-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +54,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
   '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
+  '/api/public/radar-delay-check': typeof ApiPublicRadarDelayCheckRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +62,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
   '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
+  '/api/public/radar-delay-check': typeof ApiPublicRadarDelayCheckRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,13 +71,25 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/api/radar-cron': typeof ApiRadarCronRoute
   '/api/public/radar-cron': typeof ApiPublicRadarCronRoute
+  '/api/public/radar-delay-check': typeof ApiPublicRadarDelayCheckRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/feed' | '/settings' | '/api/radar-cron' | '/api/public/radar-cron'
+    | '/'
+    | '/feed'
+    | '/settings'
+    | '/api/radar-cron'
+    | '/api/public/radar-cron'
+    | '/api/public/radar-delay-check'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/feed' | '/settings' | '/api/radar-cron' | '/api/public/radar-cron'
+  to:
+    | '/'
+    | '/feed'
+    | '/settings'
+    | '/api/radar-cron'
+    | '/api/public/radar-cron'
+    | '/api/public/radar-delay-check'
   id:
     | '__root__'
     | '/'
@@ -76,6 +97,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/api/radar-cron'
     | '/api/public/radar-cron'
+    | '/api/public/radar-delay-check'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -84,6 +106,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   ApiRadarCronRoute: typeof ApiRadarCronRoute
   ApiPublicRadarCronRoute: typeof ApiPublicRadarCronRoute
+  ApiPublicRadarDelayCheckRoute: typeof ApiPublicRadarDelayCheckRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -123,6 +146,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicRadarCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/radar-delay-check': {
+      id: '/api/public/radar-delay-check'
+      path: '/api/public/radar-delay-check'
+      fullPath: '/api/public/radar-delay-check'
+      preLoaderRoute: typeof ApiPublicRadarDelayCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -132,6 +162,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   ApiRadarCronRoute: ApiRadarCronRoute,
   ApiPublicRadarCronRoute: ApiPublicRadarCronRoute,
+  ApiPublicRadarDelayCheckRoute: ApiPublicRadarDelayCheckRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -14,6 +14,43 @@ export type Database = {
   }
   public: {
     Tables: {
+      radar_delay_alerts: {
+        Row: {
+          delay_minutes: number
+          error: string | null
+          id: string
+          run_status: string
+          sent_at: string | null
+          slot_key: string
+          started_at: string
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          delay_minutes?: number
+          error?: string | null
+          id?: string
+          run_status?: string
+          sent_at?: string | null
+          slot_key: string
+          started_at?: string
+          status?: string
+          user_id: string
+        }
+        Update: {
+          delay_minutes?: number
+          error?: string | null
+          id?: string
+          run_status?: string
+          sent_at?: string | null
+          slot_key?: string
+          started_at?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       radar_digest_preferences: {
         Row: {
           enabled: boolean

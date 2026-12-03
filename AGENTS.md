@@ -15,3 +15,4 @@
 - OpenSooq supports legacy JSON and public rendered employer links; its detail fallback requires matching ad identity, live status, enabled application, and structured Saudi location before accepting jobs without a published deadline, because current pages omit expiry dates.
 - AI proposals and Telegram sends run in server functions (`src/lib/ai.functions.ts`) so keys never reach the browser.
 - Telegram auto-alerts run client-side in `useTelegramAlerts` (mounted in AppShell) while the app is open; sent IDs live in localStorage. Moving to background alerts requires Lovable Cloud + scheduled job.
+- Automatic radar delay reports run via `/api/public/radar-delay-check` (protected by `authenticateCronRequest`) on a Lovable Cloud managed HTTP schedule, using `src/lib/delay-report.logic.ts` and `public.radar_delay_alerts` to alert `@Radar_4_Jobs` at most once per slot when a scheduled Riyadh report is 2+ hours overdue.
