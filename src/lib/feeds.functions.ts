@@ -43,9 +43,22 @@ export async function collectIndependentPages(
 
 const blockedHost = (hostname: string) => {
   const h = hostname.toLowerCase().replace(/\.$/, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (!h || !h.includes(".")) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".localdomain") ||
+    h.endsWith(".internal") ||
+    h.endsWith(".home.arpa") ||
+    h.endsWith(".lan") ||
+    h.endsWith(".home") ||
+    h.endsWith(".corp") ||
+    h.endsWith(".intranet") ||
+    h.endsWith(".private")
+  ) return true;
   if (h === "metadata.google.internal") return true;
-  if (h.startsWith("[") && h.endsWith("]")) return true; // Reject IPv6 literals (including mapped IPv4).
+  if (h.includes(":") || (h.startsWith("[") && h.endsWith("]"))) return true; // Reject IPv6 literals (including mapped IPv4).
   const parts = h.split(".");
   if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
     const octets = parts.map(Number);
@@ -108,6 +121,7 @@ async function fetchSafeUrl(raw: string): Promise<Response> {
     });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
       if (!location) throw new Error("إعادة توجيه غير صالحة");
       url = safeUrl(new URL(location, url).toString());
       continue;
@@ -489,11 +503,23 @@ export const fetchSources = createServerFn({ method: "POST" })
   .middleware([requireOwner])
   .inputValidator((input: In) => {
     if (!Array.isArray(input?.sources) || input.sources.length > 20) throw new Error("مصادر غير صالحة");
-    return { sources: input.sources.map((s) => ({
-      name: String(s.name).slice(0, 80),
-      url: String(s.url).slice(0, 1000),
-      type: s.type,
-    })) };
+    return {
+      sources: input.sources.map((s) => {
+        if (
+          !s ||
+          typeof s.name !== "string" ||
+          typeof s.url !== "string" ||
+          (s.type !== "RSS" && s.type !== "Webhook")
+        ) {
+          throw new Error("مصدر بيانات غير صالح");
+        }
+        return {
+          name: s.name.trim().slice(0, 80),
+          url: s.url.trim().slice(0, 1000),
+          type: s.type,
+        };
+      }),
+    };
   })
   .handler(async ({ data, context }) => {
     limitOwnerAction(context.userId, "fetch-sources", 120, 60 * 60_000);

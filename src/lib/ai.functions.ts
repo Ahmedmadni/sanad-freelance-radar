@@ -62,7 +62,7 @@ export const generateProposal = createServerFn({ method: "POST" })
 export const sendTelegramTest = createServerFn({ method: "POST" })
   .middleware([requireOwner])
   .inputValidator((input: { text: string }) => {
-    if (typeof input?.text !== "string" || !input.text || input.text.length > 3500) {
+    if (typeof input?.text !== "string" || !input.text.trim() || input.text.length > 3500) {
       throw new Error("رسالة تليجرام غير صالحة");
     }
     return { text: input.text };
@@ -83,7 +83,7 @@ export const sendTelegramTest = createServerFn({ method: "POST" })
       body: JSON.stringify({ chat_id: chatId, text: data.text, parse_mode: "HTML" }),
       signal: AbortSignal.timeout(10000),
     });
-    const body = (await res.json()) as { ok?: boolean; description?: string };
-    if (!res.ok || !body.ok) throw new Error("تليجرام: " + (body.description ?? String(res.status)));
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    if (!res.ok || !body.ok) throw new Error("تعذر إرسال رسالة تليجرام (HTTP " + res.status + ")");
     return { ok: true };
   });
