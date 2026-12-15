@@ -94,6 +94,16 @@ describe("accounting employer requests only", () => {
   it("excludes an accountant looking for a job", () => {
     expect(isAccountingRequest("أنا محاسب أبحث عن وظيفة في جدة", true)).toBe(false);
   });
+  it("excludes a job seeker asking for an accounting job", () => {
+    expect(isAccountingRequest("أحتاج وظيفة محاسب")).toBe(false);
+    expect(isAccountingRequest("مطلوب وظيفة محاسب")).toBe(false);
+    expect(isAccountingRequest("أبحث عن عمل محاسب")).toBe(false);
+  });
+  it("keeps an employer who needs an accountant", () => {
+    expect(isAccountingRequest("أحتاج محاسب متعاون")).toBe(true);
+    expect(isAccountingRequest("ابحث عن محاسب")).toBe(true);
+    expect(isAccountingRequest("مطلوب محاسب للعمل في مركز صيانة")).toBe(true);
+  });
 });
 
 describe("data quality regression", () => {
