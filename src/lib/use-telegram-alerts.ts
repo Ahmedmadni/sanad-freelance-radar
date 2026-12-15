@@ -43,7 +43,10 @@ export function useTelegramAlerts(settings: Settings) {
         const text =
           `🔔 <b>فرصة جديدة تطابق كلماتك</b>\n\n<b>${esc(o.title)}</b>\n` +
           `${esc(o.description.slice(0, 300))}\n\n` +
-          `📍 المصدر: ${esc(o.sourceName ?? o.platform)}\n💰 الميزانية: ${budget}\n🕒 ${formatDate(o.publishedAt)}\n${esc(o.url)}`;
+          `📍 المصدر: ${esc(o.sourceName ?? o.platform)}\n💰 الميزانية: ${budget}\n🕒 ${formatDate(o.publishedAt)}\n${esc(o.url)}\n\n` +
+          `🌐 مقالات وأدوات محاسبية مجانية: https://ahmedelmadni.com/\n` +
+          `📣 قناة سند لوظائف المحاسبة: https://t.me/Radar_4_Jobs\n` +
+          `#وظائف_محاسبة #وظائف_السعودية #محاسب #عمل_حر`;
         try {
           await send({ data: { text } });
           sent.add(alertKey(o));

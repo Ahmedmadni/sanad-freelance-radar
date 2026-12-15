@@ -8,6 +8,8 @@
 - **Contents:** every new accounting opportunity found and not already included in a successful report, including its title, platform, optional budget, short description, work mode when available, and application link.
 - **Public Telegram channel:** digests are posted to a channel and visible to all members. If lengthy, the report is split into numbered posts rather than truncating to the first five jobs. Private Telegram messages remain for owner testing only.
 - **When no jobs are found:** one short report says no new opportunities. Previous opportunities are not resent.
+- **Every channel message** (each part of a split report included) ends with a link to https://ahmedelmadni.com/, the channel share link https://t.me/Radar_4_Jobs, and Arabic job hashtags for Telegram search.
+- **Daily article:** after the morning report (on the first scheduler run at/after 08:00 Riyadh), the bot posts one accounting article from https://ahmedelmadni.com/knowledge/... as its own message with the article link, rotating through the sitemap library. The per-day claim is stored as slot `YYYY-MM-DD-article` in `radar_digest_runs`, so retries never duplicate it. The rotation starts 2026-12-16 because the 2026-12-15 launch article was posted manually.
 - **Delayed runs:** GitHub Actions cron is best-effort and may arrive late or be skipped. The 09:07/21:07 attempts are reliability backups, not strict delivery guarantees.
 - **Sources:** built-in sources are always searched, plus optional custom sources synchronized by pressing Save on the app Settings page. Blocked sources are not fabricated and may limit completeness.
 

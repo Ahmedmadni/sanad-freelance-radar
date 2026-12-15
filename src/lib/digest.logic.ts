@@ -78,8 +78,25 @@ export function escapeTelegramHtml(value: string) {
     .replace(/'/g, "&#39;");
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'",
+  "&apos;": "'", "&nbsp;": " ", "&ndash;": "–", "&mdash;": "—",
+  "&hellip;": "…", "&laquo;": "«", "&raquo;": "»",
+};
+
+/** Clean source markup/entities (e.g. &ndash;, **bold**) before Telegram HTML escaping. */
 function tidy(value: string | undefined | null): string {
-  return (value ?? "").replace(/\s+/g, " ").trim();
+  return (value ?? "")
+    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip|laquo|raquo);|&#39;/g,
+      (entity) => HTML_ENTITIES[entity] ?? entity)
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const point = Number(code);
+      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : "";
+    })
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function clip(value: string, limit: number): string {
@@ -150,9 +167,9 @@ function reportDate(slot: string): { date: string; period: string } {
 function primaryHeader(slot: string, count: number): string {
   const { date, period } = reportDate(slot);
   return [
-    "📡 <b>سند | رادار فرص العمل</b>",
+    "📡 <b>سند | وظائف محاسبة بالسعودية 🇸🇦</b>",
     "📅 " + date + "  ·  " + period,
-    "🎯 <b>" + count + " فرصة جديدة</b> في المحاسبة والمالية",
+    "🎯 <b>" + count + " فرصة جديدة</b> في المحاسبة والمالية والزكاة والضرائب",
     "━━━━━━━━━━━━",
   ].join("\n");
 }
@@ -169,7 +186,15 @@ function continuationHeader(
 }
 
 const SEPARATOR = "\n\n────────────\n\n";
-const FOOTER = "\n\n✅ <i>انتهى التقرير · فعّل إشعارات القناة لمتابعة الفرص الجديدة</i>";
+/** Carried by every channel message, including each part of a split report. */
+export const CHANNEL_FOOTER = [
+  "",
+  "🌐 مقالات وأدوات محاسبية مجانية: https://ahmedelmadni.com/",
+  "📣 شارك الفرص مع محاسب بيدوّر على شغل: https://t.me/Radar_4_Jobs",
+  "#وظائف_محاسبة #وظائف_السعودية #محاسب #عمل_حر",
+].join("\n");
+const END_LINE = "\n\n✅ <i>انتهى التقرير · فعّل إشعارات القناة لمتابعة الفرص الجديدة</i>";
+const FOOTER = END_LINE + "\n" + CHANNEL_FOOTER;
 
 /**
  * A single daily report may use several Telegram messages. Only the first
@@ -183,7 +208,7 @@ export function formatDigestParts(
   if (maxChars < 600 || maxChars > 4096) throw new Error("Telegram message limit is invalid");
   const header = primaryHeader(slot, items.length);
   if (!items.length) {
-    return [{ text: header + "\n\n✨ لا توجد فرص جديدة منذ التقرير السابق.", ids: [] }];
+    return [{ text: header + "\n\n✨ لا توجد فرص جديدة منذ التقرير السابق.\n" + CHANNEL_FOOTER, ids: [] }];
   }
 
   // Calculate the worst possible header size before packing, including page
@@ -231,7 +256,8 @@ export function formatDigestParts(
           "  ·  الفرص " + group.first + "–" + group.last + " من " + n
         : "")
       : continuationHeader(index + 1, groups.length, group.first, group.last, n);
-    const text = top + "\n\n" + group.entries.join(SEPARATOR) + (isLast ? FOOTER : "");
+    const text = top + "\n\n" + group.entries.join(SEPARATOR) +
+      (isLast ? FOOTER : "\n" + CHANNEL_FOOTER);
     if (text.length > maxChars) throw new Error("Telegram report exceeded safe character limit");
     return { text, ids: group.ids };
   });

@@ -77,12 +77,30 @@ describe("complete Telegram digest", () => {
     expect(parts.slice(1).every((part) => part.text.includes("استكمال الفرص"))).toBe(true);
     expect(parts.slice(0, -1).every((part) => !part.text.includes("انتهى التقرير"))).toBe(true);
     expect(parts.at(-1)?.text).toContain("انتهى التقرير");
+    // Every message part carries the accounting site, channel link and hashtags.
+    expect(parts.every((part) => part.text.includes("https://ahmedelmadni.com/"))).toBe(true);
+    expect(parts.every((part) => part.text.includes("https://t.me/Radar_4_Jobs"))).toBe(true);
+    expect(parts.every((part) => part.text.includes("#وظائف_محاسبة"))).toBe(true);
   });
 
   it("does not report zero new jobs as an error", () => {
     const parts = formatDigestParts([], "2026-11-09-morning");
     expect(parts).toHaveLength(1);
     expect(parts[0]?.text).toContain("لا توجد فرص جديدة");
+    expect(parts[0]?.text).toContain("https://ahmedelmadni.com/");
+  });
+
+  it("cleans source HTML entities and markdown before publishing", () => {
+    const [part] = formatDigestParts([
+      mockJob(1, {
+        title: "مطلوب محاسب &ndash; الرياض",
+        description: "**إعلان توظيف &ndash; مطلوب محاسب** خبرة &amp; كفاءة",
+      }),
+    ], "2026-11-10-morning");
+    expect(part?.text).toContain("مطلوب محاسب – الرياض");
+    expect(part?.text).toContain("إعلان توظيف – مطلوب محاسب خبرة &amp; كفاءة");
+    expect(part?.text).not.toContain("&ndash;");
+    expect(part?.text).not.toContain("**");
   });
 
   it("escapes untrusted source HTML and preserves currency", () => {

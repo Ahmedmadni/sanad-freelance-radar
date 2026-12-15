@@ -3,6 +3,7 @@ import { collectAllSources } from "./feeds.functions";
 import { postTelegramChannel } from "./telegram-channel.server";
 import { classifySourceError, safeSourceLabel } from "./source-health";
 import { recoverableDigestSlots, riyadhClock, digestSlotGate, formatDigestParts, type RadarFrequency } from "./digest.logic";
+import { buildDailyArticleMessage } from "./daily-article.server";
 import type { Source } from "./settings";
 import type { Opportunity } from "./opportunities";
 
@@ -151,6 +152,44 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
 }
 
 /**
+ * One accounting article per Riyadh day from ahmedelmadni.com, claimed in the
+ * same checkpoint table as digests (slot YYYY-MM-DD-article) so scheduler
+ * retries never post it twice. Failures are recorded and retried next run
+ * without failing an already-delivered job digest.
+ */
+async function sendDailyArticle(owner: string, now: Date) {
+  const { day, hour } = riyadhClock(now);
+  if (hour < 8) return { status: "not-due" as const, slot: day + "-article" };
+  const slot = day + "-article";
+  if (!(await claimSlot(owner, slot, now))) {
+    return { status: "already-handled" as const, slot };
+  }
+  try {
+    const message = await buildDailyArticleMessage(day);
+    if (!message) {
+      await markStatus(owner, slot, {
+        status: "sent", opportunity_count: 0, message_count: 0,
+        finished_at: new Date().toISOString(), error: null,
+      });
+      return { status: "not-started" as const, slot };
+    }
+    await postTelegramChannel(message);
+    await markStatus(owner, slot, {
+      status: "sent", opportunity_count: 0, message_count: 1,
+      finished_at: new Date().toISOString(), error: null,
+    });
+    return { status: "sent" as const, slot };
+  } catch (error) {
+    await markStatus(owner, slot, {
+      status: "failed", opportunity_count: 0, message_count: 0,
+      finished_at: new Date().toISOString(),
+      error: error instanceof Error ? error.message.slice(0, 250) : "Unknown error",
+    }).catch(() => undefined);
+    return { status: "failed" as const, slot };
+  }
+}
+
+/**
  * Recoverable twice-daily server-side scan. GitHub Actions invokes it
  * with a separate cron credential; it is NOT a browser-accessible server function.
  */
@@ -193,10 +232,13 @@ export async function runBackgroundRadar(now = new Date()) {
     );
     const missing = candidates.filter((slot) => !digestSlotGate(checkpointsBySlot.get(slot) ?? null, now));
     if (!missing.length) {
+      // Digests are done, but today's article may still be due (or retrying).
+      const article = await sendDailyArticle(config.user_id, now);
       results.push({
         status: "already-handled", discovered: 0,
         sources_ok: 0, sources_failed: 0, skipped_collection: true,
         checked_slots: candidates.length,
+        article_status: article.status, article_slot: article.slot,
       });
       continue;
     }
@@ -245,6 +287,10 @@ export async function runBackgroundRadar(now = new Date()) {
         skipped_collection: false,
       });
     }
+    const article = await sendDailyArticle(config.user_id, now);
+    results.push({
+      status: "daily-article", article_status: article.status, slot: article.slot,
+    });
   }
   return { timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results };
 }
