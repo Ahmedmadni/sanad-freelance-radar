@@ -47,7 +47,7 @@ export function SourcesStatus({ q }: { q: ReturnType<typeof useLiveSources> }) {
           <p>لا نحتسب هذه المنصات مصادر ناجحة أو فاشلة حتى يتوفر تكامل يسمح بالتحقق من الفرص.</p>
         </div>
       </details>
-      {q.isError && <p className="text-sm text-destructive">{(q.error as Error).message}</p>}
+      {q.isError && <p role="alert" className="text-sm text-destructive">تعذّر الاتصال بالمصادر. استخدم زر «تحديث» لإعادة المحاولة.</p>}
     </div>
   );
 }

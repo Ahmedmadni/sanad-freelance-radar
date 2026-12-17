@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Search, Briefcase, Flame, Wallet, Target } from "lucide-react";
+import { Search, Briefcase, Flame, Wallet, Target, LoaderCircle, CircleAlert, SearchX, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { OpportunityCard } from "@/components/OpportunityCard";
 import { SourcesStatus } from "@/components/LiveSourcesPanel";
 import { useLiveSources } from "@/lib/use-live-sources";
@@ -43,6 +44,15 @@ function Dashboard() {
   const [urgency, setUrgency] = useState("all");
   const [platform, setPlatform] = useState("all");
   const [employment, setEmployment] = useState("all");
+  const hasActiveFilters = Boolean(query.trim() || skills.length || budget !== "all" || urgency !== "all" || platform !== "all" || employment !== "all");
+  const resetFilters = () => {
+    setQ("");
+    setSkills([]);
+    setBudget("all");
+    setUrgency("all");
+    setPlatform("all");
+    setEmployment("all");
+  };
 
   const list = useMemo(() => SEED.filter((o) => {
     if (query && !`${o.title} ${o.description} ${o.client} ${o.tools?.join(" ")}`.includes(query)) return false;
@@ -108,14 +118,67 @@ function Dashboard() {
 
       <SourcesStatus q={q} />
 
-      <section>
-        <h2 className="mb-1 text-xl font-bold">فرص حقيقية</h2>
-        {q.isLoading && <p className="py-8 text-center text-muted-foreground">جارٍ جلب الفرص الحقيقية...</p>}
-        <p className="mb-4 text-sm text-muted-foreground">{list.length} فرصة مطابقة</p>
-        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {list.map((o) => <OpportunityCard key={o.id} o={o} settings={settings} />)}
+      <section aria-busy={q.isLoading}>
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xl font-bold">فرص حقيقية</h2>
+          {!q.isLoading && (!q.isError || Boolean(q.data)) && <p className="text-sm text-muted-foreground">{list.length} فرصة مطابقة</p>}
         </div>
-        {!list.length && <p className="py-16 text-center text-muted-foreground">لا توجد فرص بهذه المعايير.</p>}
+
+        {q.isLoading ? (
+          <div role="status" className="flex items-start gap-3 rounded-xl border bg-card p-6">
+            <LoaderCircle className="mt-0.5 size-5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+            <div>
+              <h3 className="font-semibold">جارٍ تحميل أحدث الفرص...</h3>
+              <p className="mt-1 text-sm text-muted-foreground">نتحقق الآن من المصادر المتاحة، وقد يستغرق ذلك لحظات.</p>
+            </div>
+          </div>
+        ) : q.isError && !q.data ? (
+          <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-6">
+            <div className="flex items-start gap-3">
+              <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+              <div>
+                <h3 className="font-semibold">تعذّر تحميل الفرص الآن</h3>
+                <p className="mt-1 text-sm text-muted-foreground">حدث خطأ أثناء الاتصال بالمصادر. تحقق من اتصالك ثم حاول مرة أخرى.</p>
+                <Button variant="outline" size="sm" className="mt-4" onClick={() => q.refetch()} disabled={q.isFetching}>
+                  <RefreshCw className={cn("size-4", q.isFetching && "animate-spin")} />إعادة المحاولة
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            {q.isError && (
+              <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4">
+                <CircleAlert className="size-5 shrink-0 text-destructive" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-semibold">تعذّر تحديث القائمة</h3>
+                  <p className="mt-0.5 text-sm text-muted-foreground">الفرص المعروضة قد لا تكون الأحدث. يمكنك إعادة المحاولة الآن.</p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => q.refetch()} disabled={q.isFetching}>
+                  <RefreshCw className={cn("size-4", q.isFetching && "animate-spin")} />إعادة المحاولة
+                </Button>
+              </div>
+            )}
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {list.map((o) => <OpportunityCard key={o.id} o={o} settings={settings} />)}
+            </div>
+            {!list.length && (
+              <div role="status" className="rounded-xl border border-dashed bg-card px-6 py-12 text-center">
+                <SearchX className="mx-auto size-7 text-muted-foreground" aria-hidden="true" />
+                <h3 className="mt-4 font-semibold">{hasActiveFilters ? "لا توجد فرص مطابقة لبحثك" : "لا توجد فرص متاحة حالياً"}</h3>
+                <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+                  {hasActiveFilters
+                    ? "جرّب تغيير كلمات البحث أو إزالة بعض عوامل التصفية لعرض نتائج أكثر."
+                    : "لم نعثر على فرص من المصادر الآن. يمكنك التحديث بعد قليل للتحقق من جديد."}
+                </p>
+                <Button variant="outline" size="sm" className="mt-5" onClick={hasActiveFilters ? resetFilters : () => q.refetch()} disabled={!hasActiveFilters && q.isFetching}>
+                  {hasActiveFilters ? "مسح البحث والفلاتر" : "تحديث القائمة"}
+                  {!hasActiveFilters && <RefreshCw className={cn("size-4", q.isFetching && "animate-spin")} />}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
       </section>
     </div>
   );
