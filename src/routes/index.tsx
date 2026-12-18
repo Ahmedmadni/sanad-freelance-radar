@@ -76,7 +76,7 @@ function Dashboard() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="dashboard-focus space-y-8">
       <section>
         <p className="text-sm text-muted-foreground">مرحباً {settings.freelancerName} 👋</p>
         <h1 className="mt-1 font-display text-3xl font-bold md:text-4xl">فرص اليوم في المحاسبة والمالية</h1>

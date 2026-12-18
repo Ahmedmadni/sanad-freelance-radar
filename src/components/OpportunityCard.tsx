@@ -127,7 +127,14 @@ export function OpportunityCard({ o, settings, fresh }: { o: Opportunity; settin
         {o.offers !== null && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Users className="size-3" />{o.offers} عروض</span>}
         <div className="ms-auto flex gap-2">
           <Button size="sm" variant="ghost" asChild>
-            <a href={o.url} target="_blank" rel="noreferrer"><ExternalLink className="size-4" /></a>
+            <a
+              href={o.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`فتح الإعلان: ${o.title}`}
+            >
+              <ExternalLink className="size-4" />
+            </a>
           </Button>
           {phone && (
             <Button size="sm" variant="outline" asChild>
