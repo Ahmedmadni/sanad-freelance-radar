@@ -51,3 +51,16 @@ describe("contact buttons on the card", () => {
     unmount();
   });
 });
+
+describe("readable ad text", () => {
+  it("renders encoded dashes as punctuation instead of raw RTL entities", () => {
+    const { unmount } = card({
+      title: "مطلوب محاسب &ndash; الدمام",
+      description: "خبرة محاسبية &ndash; دوام جزئي",
+    });
+    expect(screen.getByRole("heading", { name: "مطلوب محاسب – الدمام" })).toBeVisible();
+    expect(screen.getByText("خبرة محاسبية – دوام جزئي")).toBeVisible();
+    expect(screen.queryByText(/&ndash;/)).toBeNull();
+    unmount();
+  });
+});

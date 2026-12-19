@@ -92,8 +92,8 @@ export function OpportunityCard({ o, settings, fresh }: { o: Opportunity; settin
         {o.workMode && o.workMode !== "غير محدد" && <Badge variant="outline">{o.workMode}</Badge>}
         <span className="ms-auto flex items-center gap-1 text-muted-foreground"><Clock className="size-3" />{timeAgo(o.postedMinutesAgo)}</span>
       </div>
-      <h3 className="mt-3 font-display text-lg font-bold leading-snug text-card-foreground">{o.title}</h3>
-      <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted-foreground">{o.description}</p>
+      <h3 className="mt-3 font-display text-lg font-bold leading-snug text-card-foreground">{o.title.replaceAll("&ndash;", "–")}</h3>
+      <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted-foreground">{o.description.replaceAll("&ndash;", "–")}</p>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {o.skills.map((s) => <Badge key={s} variant="secondary" className="font-normal">{s}</Badge>)}
         {o.tools?.map((t) => <Badge key={t} variant="outline" className="font-normal">{t}</Badge>)}
