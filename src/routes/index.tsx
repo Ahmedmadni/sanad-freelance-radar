@@ -107,10 +107,17 @@ function Dashboard() {
           {SKILLS.map((s) => {
             const on = skills.includes(s);
             return (
-              <Badge key={s} variant={on ? "default" : "outline"} className={cn("cursor-pointer px-3 py-1 text-sm font-normal")}
-                onClick={() => setSkills(on ? skills.filter((x) => x !== s) : [...skills, s])}>
-                {s}
-              </Badge>
+              <button
+                key={s}
+                type="button"
+                aria-pressed={on}
+                className="rounded-md"
+                onClick={() => setSkills(on ? skills.filter((x) => x !== s) : [...skills, s])}
+              >
+                <Badge variant={on ? "default" : "outline"} className="cursor-pointer px-3 py-1 text-sm font-normal">
+                  {s}
+                </Badge>
+              </button>
             );
           })}
         </div>
