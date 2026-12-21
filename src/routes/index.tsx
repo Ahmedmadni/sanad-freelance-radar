@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Search, Briefcase, Flame, Wallet, Target, LoaderCircle, CircleAlert, SearchX, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -44,6 +44,7 @@ function Dashboard() {
   const [urgency, setUrgency] = useState("all");
   const [platform, setPlatform] = useState("all");
   const [employment, setEmployment] = useState("all");
+  const searchRef = useRef<HTMLInputElement>(null);
   const hasActiveFilters = Boolean(query.trim() || skills.length || budget !== "all" || urgency !== "all" || platform !== "all" || employment !== "all");
   const resetFilters = () => {
     setQ("");
@@ -52,6 +53,7 @@ function Dashboard() {
     setUrgency("all");
     setPlatform("all");
     setEmployment("all");
+    searchRef.current?.focus();
   };
 
   const list = useMemo(() => SEED.filter((o) => {
@@ -96,7 +98,7 @@ function Dashboard() {
         <div className="grid gap-3 md:grid-cols-5">
           <div className="relative md:col-span-1">
             <Search className="absolute start-3 top-2.5 size-4 text-muted-foreground" />
-            <Input value={query} onChange={(e) => setQ(e.target.value)} placeholder="ابحث: ساب، زكاة، فودكس..." className="ps-9" />
+            <Input ref={searchRef} value={query} onChange={(e) => setQ(e.target.value)} placeholder="ابحث: ساب، زكاة، فودكس..." className="ps-9" />
           </div>
           <Filter value={budget} onChange={setBudget} items={BUDGETS} />
           <Filter value={urgency} onChange={setUrgency} items={[{ v: "all", l: "كل مستويات الإلحاح" }, ...URGENCIES.map((u) => ({ v: u, l: u }))]} />
