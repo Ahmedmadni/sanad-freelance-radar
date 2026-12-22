@@ -130,7 +130,11 @@ function Dashboard() {
       <section aria-busy={q.isLoading}>
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-bold">فرص حقيقية</h2>
-          {!q.isLoading && (!q.isError || Boolean(q.data)) && <p className="text-sm text-muted-foreground">{list.length} فرصة مطابقة</p>}
+          {!q.isLoading && (!q.isError || Boolean(q.data)) && (
+            <p aria-live="polite" aria-atomic="true" className="text-sm text-muted-foreground">
+              {list.length} فرصة مطابقة
+            </p>
+          )}
         </div>
 
         {q.isLoading ? (
