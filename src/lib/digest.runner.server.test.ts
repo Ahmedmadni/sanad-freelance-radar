@@ -140,6 +140,34 @@ describe("background radar digest response contract", () => {
     expect(fixture.article).not.toHaveBeenCalled();
   });
 
+  it("recovers the outstanding morning at the watchdog failure time without an article status row", async () => {
+    const watchdogTime = new Date("2026-12-22T09:20:00Z");
+    fixture.checkpoints = recoverableDigestSlots(watchdogTime, 2)
+      .filter((slot_key) => slot_key.startsWith("2026-12-21"))
+      .map((slot_key) => ({ slot_key, status: "sent" }));
+    const response = await runBackgroundRadar(watchdogTime);
+    expect(response.results).toEqual([
+      expect.objectContaining({
+        status: "sent",
+        slot: "2026-12-22-morning",
+        recovery: false,
+        article_status: "sent",
+        article_slot: "2026-12-22-article",
+      }),
+    ]);
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(2); // One digest, one article.
+    if (jqAvailable) {
+      expect(schedulerAccepts("radar-watchdog.yml", response)).toBe(true);
+    }
+  });
+
+  it("does not deliver an article or report success if the required digest fails", async () => {
+    fixture.post.mockRejectedValueOnce(new Error("fixture digest failed"));
+    await expect(runBackgroundRadar(evening)).rejects.toThrow("fixture digest failed");
+    expect(fixture.article).not.toHaveBeenCalled();
+  });
+
   it("keeps all-source outage a hard failure and sends nothing", async () => {
     fixture.sourcesOk = false;
     await expect(runBackgroundRadar(evening)).rejects.toThrow(
