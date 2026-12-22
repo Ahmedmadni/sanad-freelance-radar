@@ -265,9 +265,11 @@ export async function runBackgroundRadar(now = new Date()) {
     }
     // Collect once, then deliver every outstanding period. On recovery runs,
     // earlier missed slots are published before the current period.
+    // Keep article outcomes as metadata: scheduler gates validate digest statuses only.
+    const digestResults = [];
     for (const slot of missing) {
       const summary = await sendDueDigest(config.user_id, slot, now);
-      results.push({
+      digestResults.push({
         status: summary.status,
         discovered: opportunities.length,
         sources_ok: collection.statuses.filter((s) => s.ok).length,
@@ -288,9 +290,13 @@ export async function runBackgroundRadar(now = new Date()) {
       });
     }
     const article = await sendDailyArticle(config.user_id, now);
-    results.push({
-      status: "daily-article", article_status: article.status, slot: article.slot,
-    });
+    results.push(
+      ...digestResults.map((digest) => ({
+        ...digest,
+        article_status: article.status,
+        article_slot: article.slot,
+      })),
+    );
   }
   return { timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results };
 }
