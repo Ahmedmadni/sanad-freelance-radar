@@ -100,10 +100,10 @@ function Dashboard() {
             <Search className="absolute start-3 top-2.5 size-4 text-muted-foreground" />
             <Input ref={searchRef} value={query} onChange={(e) => setQ(e.target.value)} placeholder="ابحث: ساب، زكاة، فودكس..." className="ps-9" />
           </div>
-          <Filter value={budget} onChange={setBudget} items={BUDGETS} />
-          <Filter value={urgency} onChange={setUrgency} items={[{ v: "all", l: "كل مستويات الإلحاح" }, ...URGENCIES.map((u) => ({ v: u, l: u }))]} />
-          <Filter value={employment} onChange={setEmployment} items={[{ v: "all", l: "كل أنواع الدوام" }, ...EMPLOYMENTS.map((u) => ({ v: u, l: u }))]} />
-          <Filter value={platform} onChange={setPlatform} items={[{ v: "all", l: "كل المنصات" }, ...PLATFORMS.map((u) => ({ v: u, l: u }))]} />
+          <Filter label="الميزانية" value={budget} onChange={setBudget} items={BUDGETS} />
+          <Filter label="مستوى الإلحاح" value={urgency} onChange={setUrgency} items={[{ v: "all", l: "كل مستويات الإلحاح" }, ...URGENCIES.map((u) => ({ v: u, l: u }))]} />
+          <Filter label="نوع الدوام" value={employment} onChange={setEmployment} items={[{ v: "all", l: "كل أنواع الدوام" }, ...EMPLOYMENTS.map((u) => ({ v: u, l: u }))]} />
+          <Filter label="المنصة" value={platform} onChange={setPlatform} items={[{ v: "all", l: "كل المنصات" }, ...PLATFORMS.map((u) => ({ v: u, l: u }))]} />
         </div>
         <div className="flex flex-wrap gap-2">
           {SKILLS.map((s) => {
@@ -197,10 +197,10 @@ function Dashboard() {
   );
 }
 
-function Filter({ value, onChange, items }: { value: string; onChange: (v: string) => void; items: { v: string; l: string }[] }) {
+function Filter({ label, value, onChange, items }: { label: string; value: string; onChange: (v: string) => void; items: { v: string; l: string }[] }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger dir="rtl"><SelectValue /></SelectTrigger>
+      <SelectTrigger dir="rtl" aria-label={label}><SelectValue /></SelectTrigger>
       <SelectContent dir="rtl">{items.map((i) => <SelectItem key={i.v} value={i.v}>{i.l}</SelectItem>)}</SelectContent>
     </Select>
   );
