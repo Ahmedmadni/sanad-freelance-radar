@@ -294,12 +294,12 @@ function SettingsPage() {
             ["certifications", "الشهادات المهنية", "text", "SOCPA، CMA"],
           ] as const).map(([k, label, type, ph]) => (
             <div key={k} className="space-y-2">
-              <Label>{label}</Label>
-              <Input type={type} dir={type === "text" ? undefined : "ltr"} placeholder={ph} value={s[k]} onChange={(e) => update({ [k]: e.target.value })} />
+              <Label htmlFor={`profile-${k}`}>{label}</Label>
+              <Input id={`profile-${k}`} type={type} dir={type === "text" ? undefined : "ltr"} placeholder={ph} value={s[k]} onChange={(e) => update({ [k]: e.target.value })} />
             </div>
           ))}
         </div>
-        <div className="space-y-2"><Label>نبذة وخبرات</Label><Textarea value={s.bio} onChange={(e) => update({ bio: e.target.value })} className="min-h-28" /></div>
+        <div className="space-y-2"><Label htmlFor="profile-bio">نبذة وخبرات</Label><Textarea id="profile-bio" value={s.bio} onChange={(e) => update({ bio: e.target.value })} className="min-h-28" /></div>
       </Card>        </div>
       </details>
 
