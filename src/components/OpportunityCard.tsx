@@ -101,7 +101,7 @@ export function OpportunityCard({ o, settings, fresh }: { o: Opportunity; settin
       {o.sourceName && (
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>المنصة: <a href={o.url} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">{o.sourceName}</a>{o.client !== o.sourceName && ` · ${o.client}`}</span>
-          <span>التحديث: {formatDate(o.publishedAt)}</span>
+          <span>التحديث: <bdi>{formatDate(o.publishedAt)}</bdi></span>
         </div>
       )}
       {(phone || email) && (

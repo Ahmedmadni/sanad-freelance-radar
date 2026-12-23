@@ -64,3 +64,13 @@ describe("readable ad text", () => {
     unmount();
   });
 });
+
+describe("RTL numeric metadata", () => {
+  it("isolates the update date from surrounding Arabic text", () => {
+    const { container, unmount } = card({ publishedAt: "2026-12-23T10:18:00Z", sourceName: "حراج" });
+    const date = container.querySelector("bdi");
+    expect(date).not.toBeNull();
+    expect(date).toHaveTextContent(/\d/);
+    unmount();
+  });
+});
