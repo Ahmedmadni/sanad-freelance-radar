@@ -45,8 +45,10 @@ describe("recoverable twice-daily Saudi digest schedule", () => {
 
   it("doesn't silently mark an out-of-window response as successful", () => {
     expect(workflow).not.toContain('.status == "outside-window"');
-    expect(workflow).toContain('.status == "sent"');
-    expect(workflow).toContain('.status == "already-handled"');
+    const contract = readFileSync("scripts/radar-response.jq", "utf8");
+    expect(workflow).toContain("jq -se -f scripts/radar-response.jq");
+    expect(contract).toContain('.status == "sent"');
+    expect(contract).toContain('.status == "already-handled"');
     expect(workflow).toContain("cancel-in-progress: false");
     const scheduled = workflow.split("\n").filter((line) => /^\s*- cron:/.test(line));
     expect(scheduled).toHaveLength(3);

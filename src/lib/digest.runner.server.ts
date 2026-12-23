@@ -270,7 +270,7 @@ export async function runBackgroundRadar(now = new Date()) {
     for (const slot of missing) {
       const summary = await sendDueDigest(config.user_id, slot, now);
       digestResults.push({
-        status: summary.status,
+        ...summary,
         discovered: opportunities.length,
         sources_ok: collection.statuses.filter((s) => s.ok).length,
         sources_failed: collection.statuses.filter((s) => !s.ok).length,
@@ -298,5 +298,5 @@ export async function runBackgroundRadar(now = new Date()) {
       })),
     );
   }
-  return { timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results };
+  return { contract_version: 2 as const, timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results };
 }

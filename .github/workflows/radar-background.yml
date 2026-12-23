@@ -32,6 +32,9 @@ jobs:
       SANAD_DIGEST_URL: ${{ secrets.SANAD_DIGEST_URL }}
       SANAD_DIGEST_CRON_SECRET: ${{ secrets.SANAD_DIGEST_CRON_SECRET }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify scheduler configuration
         run: |
           if [ -z "$SANAD_DIGEST_URL" ] || [ -z "$SANAD_DIGEST_CRON_SECRET" ]; then
@@ -52,15 +55,20 @@ jobs:
             -o "$response_file" "$SANAD_DIGEST_URL"
 
           # 200 OK by itself isn't evidence that any owner or source was checked.
-          if ! jq -e '
-            (.owner_count | type == "number") and (.owner_count > 0) and
-            (.results | type == "array") and (.results | length > 0) and
-            all(.results[]; .status == "sent" or .status == "already-handled" or .status == "in-progress" )
-          ' "$response_file" > /dev/null; then
-            echo "::error::Scheduled radar returned no owner, no results, or an invalid report status."
+          # Normalize only the known legacy article row; every digest must
+          # still prove a valid status and nonempty owner/result contract.
+          normalized_file="$RUNNER_TEMP/sanad-radar-validated.json"
+          if ! jq -se -f scripts/radar-response.jq "$response_file" > "$normalized_file" 2> "$RUNNER_TEMP/sanad-radar-validation-error.txt"; then
+            # Only display one of our fixed diagnostic messages, not raw JSON
+            # parser/type errors that could contain remote payload content.
+            reason=$(grep -oE 'expected one JSON object|expected exactly one enabled owner|missing timestamp|missing digest results|unknown contract version|invalid legacy article metadata|missing or invalid digest status/evidence|ambiguous legacy article metadata' "$RUNNER_TEMP/sanad-radar-validation-error.txt" | head -n 1 || true)
+            echo "::error::Radar response contract failed: ${reason:-invalid JSON or response shape} (no replay)."
             exit 1
           fi
+          if jq -e '.legacy_article_normalized' "$normalized_file" >/dev/null; then
+            echo "::warning::Legacy daily-article response detected; publish the current server build to use digest contract v2."
+          fi
+          jq . "$normalized_file"
 
-          jq '{timestamp, owner_count, results}' "$response_file"
           echo "### Sanad twice-daily radar with recovery" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.results[] | "- " + .status + " | feeds skipped: " + (.skipped_collection | tostring) + " | discovered: " + (.discovered | tostring) + " | sources OK: " + (.sources_ok | tostring) + " | failed: " + (.sources_failed | tostring)' "$response_file" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.results[] | "- " + .status + " | feeds skipped: " + (.skipped_collection | tostring) + " | discovered: " + (.discovered | tostring) + " | sources OK: " + (.sources_ok | tostring) + " | failed: " + (.sources_failed | tostring)' "$normalized_file" >> "$GITHUB_STEP_SUMMARY"

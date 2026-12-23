@@ -9,6 +9,9 @@ const fixture = vi.hoisted(() => ({
   checkpoints: [] as { slot_key: string; status: string }[],
   enabled: true,
   sourcesOk: true,
+  persist: false,
+  pending: [] as Array<{ opportunity_id: string; title: string; source: string; url: string; description: string; currency: null; budget_min: number; budget_max: number; employment: null; work_mode: null; first_seen: string }>,
+  completed: new Map<string, { status: string; started_at: string | null }>(),
   collect: vi.fn(),
   article: vi.fn(),
   post: vi.fn(),
@@ -17,22 +20,42 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@/integrations/supabase/client.server", () => {
   const ok = { data: [], error: null };
   function from(table: string) {
+    let slot = "";
+    let patch: Record<string, unknown> | undefined;
+    let ids: string[] = [];
     const query = {
       select: () => query,
-      eq: () => query,
+      eq: (key: string, value: string) => { if (key === "slot_key") slot = value; return query; },
       is: () => query,
       order: () => query,
-      in: () => query,
-      update: () => query,
+      in: (key: string, values: string[]) => { if (key === "opportunity_id") ids = values; return query; },
+      update: (value: Record<string, unknown>) => { patch = value; return query; },
+      upsert: () => ok,
       limit: () => ({
         data: fixture.enabled ? [{ user_id: "test-owner", sends_per_day: 2, sources: [] }] : [],
         error: null,
       }),
-      range: () => ok,
-      maybeSingle: () => ({ data: null, error: null }),
-      insert: () => ok,
-      then: (resolve: (result: { data: unknown; error: null }) => unknown) =>
-        resolve(table === "radar_digest_runs" ? { data: fixture.checkpoints, error: null } : ok),
+      range: () => fixture.persist ? { data: fixture.pending, error: null } : ok,
+      maybeSingle: () => ({ data: fixture.persist ? fixture.completed.get(slot) ?? null : null, error: null }),
+      insert: (row: { slot_key: string; status: string }) => {
+        if (fixture.persist) fixture.completed.set(row.slot_key, { status: row.status, started_at: null });
+        return ok;
+      },
+      then: (resolve: (result: { data: unknown; error: null }) => unknown) => {
+        if (fixture.persist && patch) {
+          if (table === "radar_digest_runs" && typeof patch["status"] === "string") {
+            fixture.completed.set(slot, { status: patch["status"], started_at: null });
+          }
+          if (table === "radar_found_opportunities" && patch["notified_at"]) {
+            fixture.pending = fixture.pending.filter((row) => !ids.includes(row.opportunity_id));
+          }
+          return resolve(ok);
+        }
+        return resolve(table === "radar_digest_runs" ? {
+          data: fixture.persist ? Array.from(fixture.completed, ([slot_key, value]) => ({ slot_key, ...value })) : fixture.checkpoints,
+          error: null,
+        } : ok);
+      },
     };
     return query;
   }
@@ -58,15 +81,15 @@ vi.mock("./telegram-channel.server", () => ({ postTelegramChannel: fixture.post 
 const evening = new Date("2026-12-21T18:00:00Z");
 const jqAvailable = spawnSync("jq", ["--version"]).status === 0;
 
+function schedulerValidation(workflow: string, payload: unknown) {
+  const yaml = readFileSync(new URL("../../.github/workflows/" + workflow, import.meta.url), "utf8");
+  const filter = yaml.match(/jq -se -f (scripts\/radar-response\.jq) "\$response_file"/)?.[1];
+  if (!filter) throw new Error("Missing shared scheduler response validator in " + workflow);
+  return spawnSync("jq", ["-se", "-f", filter], { input: JSON.stringify(payload), encoding: "utf8" });
+}
+
 function schedulerAccepts(workflow: string, payload: unknown) {
-  const yaml = readFileSync(
-    new URL("../../.github/workflows/" + workflow, import.meta.url),
-    "utf8",
-  );
-  const filter = yaml.match(/if ! jq -e '([\s\S]*?)' "\$response_file"/)?.[1];
-  if (!filter) throw new Error("Missing scheduler response validator in " + workflow);
-  const validated = spawnSync("jq", ["-e", filter], { input: JSON.stringify(payload) });
-  return validated.status === 0;
+  return schedulerValidation(workflow, payload).status === 0;
 }
 
 describe("background radar digest response contract", () => {
@@ -76,6 +99,9 @@ describe("background radar digest response contract", () => {
     fixture.checkpoints = [];
     fixture.enabled = true;
     fixture.sourcesOk = true;
+    fixture.persist = false;
+    fixture.pending = [];
+    fixture.completed.clear();
     fixture.collect.mockReset().mockImplementation(async () => ({
       items: [],
       statuses: [{ name: "حراج", ok: fixture.sourcesOk }],
@@ -174,6 +200,74 @@ describe("background radar digest response contract", () => {
       "All opportunity sources are unavailable",
     );
     expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  // Reconstruct the historical producer (ea744459) from an actual mocked
+  // 11-opportunity, two-message send at #251's timestamp. The failed run
+  // deliberately did not log the raw body, so this is not a captured payload.
+  it.skipIf(!jqAvailable)("replays #251 legacy and v2 responses, then proves no second post", async () => {
+    const now = new Date("2026-12-23T07:24:04Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(now, 2).filter((slot) => slot.startsWith("2026-12-22"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null });
+    }
+    const items = Array.from({ length: 11 }, (_, i) => ({
+      id: "fixture-" + i, title: "Synthetic senior accountant, financial reporting and reconciliation position " + i, platform: i % 2 ? "LinkedIn" : "Haraj",
+      url: "https://example.test/jobs/financial-reporting-accounting-reconciliation-vacancy/" + i, description: "Fictional accounting vacancy with reporting, reconciliation, and monthly close responsibilities in a synthetic company.", budgetMin: 0, budgetMax: 0,
+    }));
+    fixture.pending = items.map((item) => ({
+      opportunity_id: item.id, title: item.title, source: item.platform, url: item.url,
+      description: item.description, currency: null, budget_min: 0, budget_max: 0,
+      employment: null, work_mode: null, first_seen: now.toISOString(),
+    }));
+    fixture.collect.mockResolvedValue({ items, statuses: [{ name: "Haraj", ok: true }, { name: "LinkedIn", ok: true }] });
+    const response = await runBackgroundRadar(now);
+    expect(response.contract_version).toBe(2);
+    expect(response.results).toEqual([expect.objectContaining({
+      status: "sent", discovered: 11, opportunities: 11, telegram_messages: 2,
+      sources_ok: 2, slot: "2026-12-23-morning", article_status: "sent",
+    })]);
+    expect(fixture.post).toHaveBeenCalledTimes(3);
+    expect(fixture.pending).toHaveLength(0);
+    const legacy = {
+      timestamp: response.timestamp, owner_count: response.owner_count,
+      results: response.results.map((row) => {
+        const { article_status, article_slot, opportunities, telegram_messages, ...digest } = row as Record<string, unknown>;
+        void article_status; void article_slot; void opportunities; void telegram_messages;
+        return digest;
+      }).concat({ status: "daily-article", article_status: "sent", slot: "2026-12-23-article" }),
+    };
+    const oldFilter = '(.owner_count | type == "number") and (.owner_count > 0) and (.results | type == "array") and (.results | length > 0) and all(.results[]; .status == "sent" or .status == "already-handled" or .status == "in-progress")';
+    expect(spawnSync("jq", ["-e", oldFilter], { input: JSON.stringify(legacy) }).status).toBe(1);
+    expect(spawnSync("jq", ["-e", oldFilter], { input: JSON.stringify(response) }).status).toBe(0);
+    for (const workflow of ["radar-background.yml", "radar-watchdog.yml"]) {
+      const normalized = schedulerValidation(workflow, legacy);
+      expect(normalized.status).toBe(0);
+      expect(JSON.parse(normalized.stdout)).toMatchObject({
+        legacy_article_normalized: true, owner_count: 1,
+        results: [{ status: "sent", article_status: "sent", article_slot: "2026-12-23-article" }],
+      });
+      expect(schedulerAccepts(workflow, response)).toBe(true);
+      for (const invalid of [
+        { ...legacy, owner_count: 0 },
+        { ...legacy, results: [legacy.results[1]] },
+        { ...legacy, results: [...legacy.results, legacy.results[1]] },
+        { ...legacy, results: [{ ...legacy.results[0], status: "failed" }, legacy.results[1]] },
+        { ...legacy, results: [{ ...legacy.results[0], sources_ok: 0 }, legacy.results[1]] },
+        { ...legacy, results: [legacy.results[0], { ...legacy.results[1], slot: "2026-12-23-morning" }] },
+        { ...legacy, results: [legacy.results[0], { ...legacy.results[1], article_status: "unexpected" }] },
+        { ...legacy, contract_version: 2 },
+        { ...response, results: [{ ...(response.results[0] as object), telegram_messages: 0 }] },
+      ]) expect(schedulerAccepts(workflow, invalid)).toBe(false);
+    }
+    const retry = await runBackgroundRadar(now);
+    expect(retry.results).toEqual([expect.objectContaining({
+      status: "already-handled", skipped_collection: true, article_status: "already-handled",
+    })]);
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(3);
+    expect(schedulerAccepts("radar-background.yml", retry)).toBe(true);
+    expect(schedulerAccepts("radar-watchdog.yml", retry)).toBe(true);
   });
 
   it.skipIf(!jqAvailable).each(["radar-background.yml", "radar-watchdog.yml"])(
