@@ -10,6 +10,8 @@ on:
       - "supabase/migrations/**"
       - ".github/workflows/radar-background.yml"
       - ".github/workflows/digest-ci.yml"
+      - ".github/workflows/radar-watchdog.yml"
+      - "scripts/radar-response.jq"
 permissions:
   contents: read
 jobs:
@@ -22,6 +24,7 @@ jobs:
         with:
           bun-version: "1.3.2"
       - run: bun install --frozen-lockfile
+      - run: jq --version
       - run: bun run test
       - run: bunx tsc --noEmit
       - run: bun run build

@@ -39,6 +39,9 @@ jobs:
       SANAD_DIGEST_URL: ${{ secrets.SANAD_DIGEST_URL }}
       SANAD_DIGEST_CRON_SECRET: ${{ secrets.SANAD_DIGEST_CRON_SECRET }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check server-only settings
         shell: bash
         run: |
@@ -58,21 +61,27 @@ jobs:
             -H "Content-Type: application/json" \
             -o "$response_file" "$SANAD_DIGEST_URL"
 
-          if ! jq -e '
-            (.owner_count | type == "number") and (.owner_count > 0) and
-            (.results | type == "array") and (.results | length > 0) and
-            all(.results[]; .status == "sent" or .status == "already-handled" or .status == "in-progress")
-          ' "$response_file" >/dev/null; then
-            echo "::error::Radar did not confirm a valid report status."
+          # Normalize only the known legacy article row; every digest must
+          # still prove a valid status and nonempty owner/result contract.
+          normalized_file="$RUNNER_TEMP/sanad-radar-validated.json"
+          if ! jq -se -f scripts/radar-response.jq "$response_file" > "$normalized_file" 2> "$RUNNER_TEMP/sanad-radar-validation-error.txt"; then
+            # Only display one of our fixed diagnostic messages, not raw JSON
+            # parser/type errors that could contain remote payload content.
+            reason=$(grep -oE 'expected one JSON object|expected exactly one enabled owner|missing timestamp|missing digest results|unknown contract version|invalid legacy article metadata|missing or invalid digest status/evidence|ambiguous legacy article metadata' "$RUNNER_TEMP/sanad-radar-validation-error.txt" | head -n 1 || true)
+            echo "::error::Radar response contract failed: ${reason:-invalid JSON or response shape} (no replay)."
             exit 1
           fi
+          if jq -e '.legacy_article_normalized' "$normalized_file" >/dev/null; then
+            echo "::warning::Legacy daily-article response detected; publish the current server build to use digest contract v2."
+          fi
+          jq . "$normalized_file"
           echo "### Sanad watchdog report (UTC)" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.results[] |
             "- status: " + .status
             + " | slot: " + (.slot // "all due slots checked")
             + " | discovered: " + ((.discovered // 0) | tostring)
             + " | unavailable sources: " + ((.sources_failed // 0) | tostring)
-          ' "$response_file" >> "$GITHUB_STEP_SUMMARY"
-          if jq -e 'any(.results[]; .status == "in-progress")' "$response_file" >/dev/null; then
+          ' "$normalized_file" >> "$GITHUB_STEP_SUMMARY"
+          if jq -e 'any(.results[]; .status == "in-progress")' "$normalized_file" >/dev/null; then
             echo "::warning::A digest is still sending; it should be verified on the next watchdog run."
           fi
