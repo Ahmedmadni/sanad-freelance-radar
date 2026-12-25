@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { identifyReceipt, parseChannelPage, readChannelReceipts } from "./digest.history.server";
+import { formatDigestParts } from "./digest.logic";
+
+const now = new Date("2026-12-25T09:18:39Z");
+const channel = "Radar_4_Jobs";
+function post(id: number, at: string, html: string, name = channel) {
+  return '<div class="tgme_widget_message" data-post="' + name + '/' + id + '">' +
+    '<div class="tgme_widget_message_text">' + html.replace(/\n/g, "<br>") + '</div>' +
+    '<a class="tgme_widget_message_date"><time datetime="' + at + '"></time></a></div>';
+}
+const items = Array.from({ length: 5 }, (_, i) => ({
+  id: "synthetic-" + i, title: "Synthetic job", platform: i === 0 ? "Haraj" : "LinkedIn",
+  url: "https://example.test/job/" + i, description: "Test", budgetMin: 0, budgetMax: 0,
+}));
+const morning = formatDigestParts(items, "2026-12-25-morning")[0]!.text;
+function page(html: string) {
+  return new Response(html, { status: 200, headers: {
+    "content-type": "text/html; charset=utf-8", date: new Date().toUTCString(),
+  } });
+}
+
+describe("read-only delivery evidence", () => {
+  beforeEach(() => vi.stubEnv("TELEGRAM_CHANNEL_ID", "@" + channel));
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  it("recognizes synthetic reproduction of message 151 by actual slot header", () => {
+    const [entry] = parseChannelPage(post(151, "2026-12-25T06:40:00Z", morning), channel);
+    expect(identifyReceipt(entry!, "2026-12-25-morning")).toEqual({ messageId: 151, opportunities: 5 });
+    expect(identifyReceipt(entry!, "2026-12-25-evening")).toBeNull();
+  });
+  it("recognizes a historical zero report without treating it as a new delivery", () => {
+    const [entry] = parseChannelPage(post(148, "2026-12-24T05:40:00Z", "📡 سند | وظائف محاسبة بالسعودية 🇸🇦\n📅 24/12/2026 · التقرير الصباحي\n🎯 0 فرصة جديدة"), channel);
+    expect(identifyReceipt(entry!, "2026-12-24-morning")).toEqual({ messageId: 148, opportunities: 0 });
+  });
+  it("ignores quoted text and different dates, refuses invalid identities", () => {
+    const [entry] = parseChannelPage(post(151, "2026-12-25T06:40:00Z", "Other message\n" + morning), channel);
+    expect(identifyReceipt(entry!, "2026-12-25-morning")).toBeNull();
+    expect(() => parseChannelPage(post(151, "2026-12-25T06:40:00Z", morning, "Wrong_Channel"), channel)).toThrow();
+  });
+  it("finds earlier receipt before watchdog, no POST or bot token", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(page(post(151, "2026-12-25T06:40:00Z", morning)));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await readChannelReceipts(["2026-12-25-morning"], now)).toEqual(new Map([
+      ["2026-12-25-morning", { messageId: 151, opportunities: 5 }],
+    ]));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe("https://t.me/s/Radar_4_Jobs");
+    expect(fetchMock.mock.calls[0]![1].method).toBeUndefined();
+  });
+  it("requires covered history before concluding there is no receipt", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(page(post(151, "2026-12-25T06:40:00Z", "Other")))
+      .mockResolvedValueOnce(page(post(147, "2026-12-24T10:00:00Z", "Older")));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await readChannelReceipts(["2026-12-25-morning"], now)).toEqual(new Map());
+    expect(String(fetchMock.mock.calls[1]![0])).toContain("?before=151");
+  });
+  it("fails closed on blocked pages, stale pages, and incomplete pagination", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("blocked", { status: 403 })));
+    await expect(readChannelReceipts(["2026-12-25-morning"], now)).rejects.toThrow("withheld");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page("<html>not channel history</html>")));
+    await expect(readChannelReceipts(["2026-12-25-morning"], now)).rejects.toThrow("withheld");
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => page(post(151, "2026-12-25T06:40:00Z", "Other"))));
+    await expect(readChannelReceipts(["2026-12-25-morning"], now)).rejects.toThrow("withheld");
+  });
+});

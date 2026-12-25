@@ -30,7 +30,7 @@ describe("recoverable twice-daily Saudi digest schedule", () => {
     expect(scan).toBeGreaterThanOrEqual(0);
     expect(gate).toBeGreaterThan(scan);
     expect(fetch).toBeGreaterThan(gate);
-    expect(runner).toContain('if (!missing.length)');
+    expect(runner).toContain('if (!unhandled.length)');
     expect(runner).toContain('skipped_collection: true');
     expect(digestSlotGate({status: "sent", started_at: "2026-11-12T17:05:00Z"},
       new Date("2026-11-13T00:30:00Z"))).toBe("already-handled");

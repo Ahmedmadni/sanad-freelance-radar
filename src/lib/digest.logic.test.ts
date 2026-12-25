@@ -83,11 +83,9 @@ describe("complete Telegram digest", () => {
     expect(parts.every((part) => part.text.includes("#وظائف_محاسبة"))).toBe(true);
   });
 
-  it("does not report zero new jobs as an error", () => {
+  it("does not publish an empty digest", () => {
     const parts = formatDigestParts([], "2026-11-09-morning");
-    expect(parts).toHaveLength(1);
-    expect(parts[0]?.text).toContain("لا توجد فرص جديدة");
-    expect(parts[0]?.text).toContain("https://ahmedelmadni.com/");
+    expect(parts).toEqual([]);
   });
 
   it("cleans source HTML entities and markdown before publishing", () => {

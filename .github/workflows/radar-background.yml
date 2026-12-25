@@ -47,6 +47,16 @@ jobs:
           esac
       - name: Discover and deliver due digest
         run: |
+          # Safe read-only capability handshake. A legacy server must not
+          # receive a delivery POST while the reviewed migration/build is absent.
+          readiness_file="$RUNNER_TEMP/sanad-guard-ready.json"
+          if ! curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $SANAD_DIGEST_CRON_SECRET" \
+            -o "$readiness_file" "$SANAD_DIGEST_URL" ||
+            ! jq -e '.delivery_guard == "channel-slot-v1" and .contract_version == 2' "$readiness_file" >/dev/null; then
+            echo "::error::Channel delivery guard is not ready; no recovery POST sent."
+            exit 1
+          fi
           response_file="$RUNNER_TEMP/sanad-radar-response.json"
           curl --fail-with-body --silent --show-error --retry 2 --retry-delay 10 \
             --retry-all-errors --max-time 240 \
@@ -67,6 +77,10 @@ jobs:
           fi
           if jq -e '.legacy_article_normalized' "$normalized_file" >/dev/null; then
             echo "::warning::Legacy daily-article response detected; publish the current server build to use digest contract v2."
+          fi
+          if ! jq -e '.contract_version == 2' "$normalized_file" >/dev/null; then
+            echo "::error::Unexpected legacy delivery response; no replay."
+            exit 1
           fi
           jq . "$normalized_file"
 
