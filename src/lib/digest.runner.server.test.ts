@@ -6,12 +6,13 @@ import { recoverableDigestSlots } from "./digest.logic";
 import { runBackgroundRadar } from "./digest.runner.server";
 
 const fixture = vi.hoisted(() => ({
-  checkpoints: [] as { slot_key: string; status: string }[],
+  checkpoints: [] as { slot_key: string; status: string; user_id?: string; message_count?: number; dispatch_started?: boolean }[],
   enabled: true,
   sourcesOk: true,
   persist: false,
   pending: [] as Array<{ opportunity_id: string; title: string; source: string; url: string; description: string; currency: null; budget_min: number; budget_max: number; employment: null; work_mode: null; first_seen: string }>,
-  completed: new Map<string, { status: string; started_at: string | null }>(),
+  completed: new Map<string, { status: string; started_at: string | null; message_count?: number; dispatch_started?: boolean; observed_message_id?: number }>(),
+  history: vi.fn(),
   collect: vi.fn(),
   article: vi.fn(),
   post: vi.fn(),
@@ -23,19 +24,25 @@ vi.mock("@/integrations/supabase/client.server", () => {
     let slot = "";
     let patch: Record<string, unknown> | undefined;
     let ids: string[] = [];
+    let slots: string[] = [];
     const query = {
       select: () => query,
       eq: (key: string, value: string) => { if (key === "slot_key") slot = value; return query; },
       is: () => query,
       order: () => query,
-      in: (key: string, values: string[]) => { if (key === "opportunity_id") ids = values; return query; },
+      in: (key: string, values: string[]) => { if (key === "opportunity_id") ids = values; if (key === "slot_key") slots = values; return query; },
       update: (value: Record<string, unknown>) => { patch = value; return query; },
       upsert: () => ok,
       limit: () => ({
         data: fixture.enabled ? [{ user_id: "test-owner", sends_per_day: 2, sources: [] }] : [],
         error: null,
       }),
-      range: () => fixture.persist ? { data: fixture.pending, error: null } : ok,
+      range: () => fixture.persist ? { data: fixture.pending, error: null } : {
+        data: [{ opportunity_id: "mock-job", title: "Synthetic accountant", source: "Haraj",
+          url: "https://example.test/job", description: "Test", currency: null, budget_min: 0,
+          budget_max: 0, employment: null, work_mode: null, first_seen: "2026-12-21T05:00:00Z" }],
+        error: null,
+      },
       maybeSingle: () => ({ data: fixture.persist ? fixture.completed.get(slot) ?? null : null, error: null }),
       insert: (row: { slot_key: string; status: string }) => {
         if (fixture.persist) fixture.completed.set(row.slot_key, { status: row.status, started_at: null });
@@ -43,8 +50,9 @@ vi.mock("@/integrations/supabase/client.server", () => {
       },
       then: (resolve: (result: { data: unknown; error: null }) => unknown) => {
         if (fixture.persist && patch) {
-          if (table === "radar_digest_runs" && typeof patch["status"] === "string") {
-            fixture.completed.set(slot, { status: patch["status"], started_at: null });
+          if (table === "radar_digest_runs") {
+            const current = fixture.completed.get(slot);
+            fixture.completed.set(slot, { status: current?.status ?? "sending", started_at: current?.started_at ?? null, ...current, ...patch });
           }
           if (table === "radar_found_opportunities" && patch["notified_at"]) {
             fixture.pending = fixture.pending.filter((row) => !ids.includes(row.opportunity_id));
@@ -52,7 +60,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
           return resolve(ok);
         }
         return resolve(table === "radar_digest_runs" ? {
-          data: fixture.persist ? Array.from(fixture.completed, ([slot_key, value]) => ({ slot_key, ...value })) : fixture.checkpoints,
+          data: (fixture.persist ? [...Array.from(fixture.completed, ([slot_key, value]) => ({ user_id: "test-owner", slot_key, ...value })), ...fixture.checkpoints] : fixture.checkpoints).filter((row) => (!slot || row.slot_key === slot) && (!slots.length || slots.includes(row.slot_key))),
           error: null,
         } : ok);
       },
@@ -74,6 +82,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
   };
 });
 
+vi.mock("./digest.history.server", () => ({ readChannelReceipts: fixture.history }));
 vi.mock("./feeds.functions", () => ({ collectAllSources: fixture.collect }));
 vi.mock("./daily-article.server", () => ({ buildDailyArticleMessage: fixture.article }));
 vi.mock("./telegram-channel.server", () => ({ postTelegramChannel: fixture.post }));
@@ -102,6 +111,7 @@ describe("background radar digest response contract", () => {
     fixture.persist = false;
     fixture.pending = [];
     fixture.completed.clear();
+    fixture.history.mockReset().mockResolvedValue(new Map());
     fixture.collect.mockReset().mockImplementation(async () => ({
       items: [],
       statuses: [{ name: "حراج", ok: fixture.sourcesOk }],
@@ -268,6 +278,102 @@ describe("background radar digest response contract", () => {
     expect(fixture.post).toHaveBeenCalledTimes(3);
     expect(schedulerAccepts("radar-background.yml", retry)).toBe(true);
     expect(schedulerAccepts("radar-watchdog.yml", retry)).toBe(true);
+  });
+
+  it("reconciles message 151 at 09:40 Riyadh before watchdog #192, even with no local receipt", async () => {
+    const now = new Date("2026-12-25T09:18:39Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(now, 2).filter((s) => s.startsWith("2026-12-24"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null });
+    }
+    fixture.completed.set("2026-12-25-article", { status: "sent", started_at: null });
+    fixture.history.mockImplementation(async (slots: string[]) => new Map(
+      slots.includes("2026-12-25-morning") ? [["2026-12-25-morning", { messageId: 151, opportunities: 5 }]] : [],
+    ));
+    const response = await runBackgroundRadar(now);
+    expect(response.results).toEqual([expect.objectContaining({
+      status: "already-handled", observed_message_id: 151,
+      slot: "2026-12-25-morning", skipped_collection: true,
+    })]);
+    expect(fixture.completed.get("2026-12-25-morning")).toMatchObject({
+      status: "observed", observed_message_id: 151, message_count: 1,
+    });
+    expect(fixture.collect).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect((await runBackgroundRadar(now)).results[0]).toMatchObject({ status: "already-handled" });
+    expect(fixture.post).not.toHaveBeenCalled();
+    if (jqAvailable) expect(schedulerAccepts("radar-watchdog.yml", response)).toBe(true);
+  });
+
+  it("honors another owner's sent slot, not only the configured account", async () => {
+    const now = new Date("2026-12-25T09:18:39Z");
+    fixture.checkpoints = [...recoverableDigestSlots(now, 2), "2026-12-25-article"].map((slot_key) => ({
+      user_id: "different-owner", slot_key, status: "sent",
+    }));
+    const result = await runBackgroundRadar(now);
+    expect(result.results[0]).toMatchObject({ status: "already-handled" });
+    expect(fixture.collect).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it("withholds recovery when channel evidence is unavailable", async () => {
+    fixture.history.mockRejectedValue(new Error("Public channel history could not be verified"));
+    await expect(runBackgroundRadar(evening)).rejects.toThrow("could not be verified");
+    expect(fixture.collect).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it("does not publish or mark a zero-opportunity digest as sent", async () => {
+    fixture.persist = true;
+    const result = await runBackgroundRadar(evening);
+    expect(result.results).toHaveLength(recoverableDigestSlots(evening, 2).length);
+    for (const row of result.results) {
+      expect(row).toMatchObject({ status: "no-opportunities", opportunities: 0, telegram_messages: 0, sources_ok: 1 });
+    }
+    for (const slot of recoverableDigestSlots(evening, 2)) {
+      expect(fixture.completed.get(slot)).toMatchObject({ status: "empty", message_count: 0 });
+    }
+    expect(fixture.post.mock.calls).toEqual([["test daily article"]]);
+    if (jqAvailable) {
+      expect(schedulerAccepts("radar-watchdog.yml", result)).toBe(true);
+      const fakeSent = { ...result, results: [{ ...(result.results[0] as object), status: "sent", telegram_messages: 1 }] };
+      expect(schedulerAccepts("radar-watchdog.yml", fakeSent)).toBe(false);
+      const noSources = { ...result, results: [{ ...(result.results[0] as object), sources_ok: 0 }] };
+      expect(schedulerAccepts("radar-watchdog.yml", noSources)).toBe(false);
+    }
+  });
+
+  it("checks channel history again after collection to close the observed race", async () => {
+    const now = new Date("2026-12-25T09:18:39Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(now, 2).filter((s) => s.startsWith("2026-12-24"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null });
+    }
+    fixture.completed.set("2026-12-25-article", { status: "sent", started_at: null });
+    fixture.history.mockResolvedValueOnce(new Map()).mockResolvedValueOnce(new Map([
+      ["2026-12-25-morning", { messageId: 151, opportunities: 5 }],
+    ]));
+    const result = await runBackgroundRadar(now);
+    expect(result.results[0]).toMatchObject({ status: "already-handled", observed_message_id: 151 });
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it("does not replay an uncertain Telegram acknowledgement", async () => {
+    const now = new Date("2026-12-25T09:18:39Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(now, 2).filter((s) => s.startsWith("2026-12-24"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null });
+    }
+    fixture.completed.set("2026-12-25-article", { status: "sent", started_at: null });
+    fixture.pending = [{ opportunity_id: "mock-job", title: "Synthetic accountant", source: "Haraj",
+      url: "https://example.test/job", description: "Test", currency: null, budget_min: 0,
+      budget_max: 0, employment: null, work_mode: null, first_seen: now.toISOString() }];
+    fixture.post.mockRejectedValueOnce(new Error("mock timeout after dispatch"));
+    await expect(runBackgroundRadar(now)).rejects.toThrow("mock timeout");
+    expect(fixture.completed.get("2026-12-25-morning")).toMatchObject({ status: "failed", dispatch_started: true });
+    expect((await runBackgroundRadar(now)).results[0]).toMatchObject({ status: "in-progress" });
+    expect(fixture.post).toHaveBeenCalledTimes(1);
   });
 
   it.skipIf(!jqAvailable).each(["radar-background.yml", "radar-watchdog.yml"])(

@@ -2,15 +2,7 @@ name: Sanad independent GitHub digest watchdog
 
 on:
   workflow_dispatch:
-  # An initial run on merge validates the live endpoint and existing secrets;
-  # subsequent checks use the separate cron schedule below.
-  push:
-    branches: [main]
-    paths:
-      - "src/lib/digest.*"
-      - "src/lib/feeds.functions.ts"
-      - "src/lib/source-health.ts"
-      - ".github/workflows/radar-watchdog.yml"
+  # Never invoke the delivery endpoint simply because a code change merged.
   schedule:
     # Staggered behind the primary workflow, both use UTC. Riyadh = UTC+3.
     # Morning: 08:14, 08:44, 09:14, 10:14
@@ -54,6 +46,16 @@ jobs:
       - name: Verify due digests and recover missed reports
         shell: bash
         run: |
+          # Safe read-only capability handshake. A legacy server must not
+          # receive a delivery POST while the reviewed migration/build is absent.
+          readiness_file="$RUNNER_TEMP/sanad-guard-ready.json"
+          if ! curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $SANAD_DIGEST_CRON_SECRET" \
+            -o "$readiness_file" "$SANAD_DIGEST_URL" ||
+            ! jq -e '.delivery_guard == "channel-slot-v1" and .contract_version == 2' "$readiness_file" >/dev/null; then
+            echo "::error::Channel delivery guard is not ready; no recovery POST sent."
+            exit 1
+          fi
           response_file="$RUNNER_TEMP/sanad-watchdog.json"
           curl --fail-with-body --silent --show-error --retry 2 --retry-delay 10 \
             --retry-all-errors --max-time 240 \
@@ -73,6 +75,10 @@ jobs:
           fi
           if jq -e '.legacy_article_normalized' "$normalized_file" >/dev/null; then
             echo "::warning::Legacy daily-article response detected; publish the current server build to use digest contract v2."
+          fi
+          if ! jq -e '.contract_version == 2' "$normalized_file" >/dev/null; then
+            echo "::error::Unexpected legacy delivery response; no replay."
+            exit 1
           fi
           jq . "$normalized_file"
           echo "### Sanad watchdog report (UTC)" >> "$GITHUB_STEP_SUMMARY"

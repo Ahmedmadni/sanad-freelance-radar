@@ -95,12 +95,17 @@ function SettingsPage() {
     try {
       const result = await recoverDigest({ data: {} });
       const sent = result.statuses.filter((item) => item.status === "sent");
-      const skipped = result.statuses.filter((item) =>
-        item.status === "already-handled" || item.status === "in-progress");
+      const skipped = result.statuses.filter((item) => item.status === "already-handled");
+      const uncertain = result.statuses.some((item) => item.status === "in-progress");
+      const empty = result.statuses.some((item) => item.status === "no-opportunities");
       const failedSourceNames = [...new Set(result.statuses.flatMap((item) =>
         (item.failed_sources ?? []).map((source) => source.name)))];
       if (sent.length) {
         toast.success("تم إرسال " + sent.length + " تقرير مستحق إلى قناة سند");
+      } else if (uncertain) {
+        toast.warning("توجد خانة قيد الإرسال أو تحتاج تحققًا؛ لم يُعَد نشرها");
+      } else if (empty) {
+        toast.info("تم فحص المصادر؛ لا فرص جديدة مؤهلة للنشر");
       } else if (skipped.length) {
         toast.success("لا توجد تقارير جديدة مستحقة؛ التقارير السابقة مرسلة بالفعل");
       } else {
@@ -208,7 +213,7 @@ function SettingsPage() {
             <div>فرص مكتشفة تنتظر التقرير: <b>{digestInfo.pendingCount}</b></div>
             <div>مصادر إضافية تمت مزامنتها: <b>{digestInfo.sourcesCount}</b></div>
             <div>آخر تقرير: {digestInfo.lastRun
-              ? `${digestInfo.lastRun.status === "sent" ? "تم الإرسال" : digestInfo.lastRun.status === "failed" ? "فشل الإرسال" : "جارٍ الإرسال"} | ${digestInfo.lastRun.opportunity_count} فرصة | ${digestInfo.lastRun.message_count} رسالة`
+              ? `${digestInfo.lastRun.status === "sent" ? "تم الإرسال" : digestInfo.lastRun.status === "empty" ? "لا فرص جديدة (لم يُنشر)" : digestInfo.lastRun.status === "observed" ? "تم التحقق من نشر سابق" : digestInfo.lastRun.status === "failed" ? "فشل الإرسال / يحتاج تحققًا" : "جارٍ الإرسال"} | ${digestInfo.lastRun.opportunity_count} فرصة | ${digestInfo.lastRun.message_count} رسالة`
               : "لم يُرسل أي تقرير مجدول بعد"}
             </div>
           </div>

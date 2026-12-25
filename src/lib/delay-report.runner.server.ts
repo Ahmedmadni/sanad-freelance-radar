@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { postTelegramChannel } from "./telegram-channel.server";
-import { recoverableDigestSlots, type RadarFrequency } from "./digest.logic";
+import { recoverableDigestSlots, digestSlotGate, type RadarFrequency } from "./digest.logic";
 import {
   DELAY_THRESHOLD_MS,
   delayAlertGate,
@@ -111,8 +111,8 @@ export async function runRadarDelayCheck(now = new Date(), thresholdMs = DELAY_T
   const [{ data: runs, error: runsError }, { data: alerts, error: alertsError }, { data: lastSent, error: lastError }] =
     await Promise.all([
       db.from("radar_digest_runs")
-        .select("slot_key,status,started_at")
-        .eq("user_id", ownerId).in("slot_key", candidates),
+        .select("slot_key,status,started_at,message_count,dispatch_started")
+        .in("slot_key", candidates),
       db.from("radar_delay_alerts")
         .select("slot_key,status,started_at")
         .eq("user_id", ownerId).in("slot_key", candidates),
@@ -125,10 +125,12 @@ export async function runRadarDelayCheck(now = new Date(), thresholdMs = DELAY_T
   if (alertsError) throw new Error("Read delay alerts: " + alertsError.message);
   if (lastError) throw new Error("Read last sent digest: " + lastError.message);
 
-  const runsBySlot = new Map<string, RunCheckpoint>(
-    (runs ?? []).map((row: { slot_key: string; status: string; started_at: string | null }) =>
-      [row.slot_key, row]),
-  );
+  const runsBySlot = new Map<string, RunCheckpoint>();
+  for (const row of (runs ?? []) as Array<RunCheckpoint & { slot_key: string; message_count?: number; dispatch_started?: boolean }>) {
+    const existing = runsBySlot.get(row.slot_key);
+    // A terminal or uncertain delivery from any account beats a missing/failed row.
+    if (!existing || digestSlotGate(row, now)) runsBySlot.set(row.slot_key, row);
+  }
   const alertsBySlot = new Map<string, AlertCheckpoint>(
     (alerts ?? []).map((row: { slot_key: string; status: string; started_at: string | null }) =>
       [row.slot_key, row]),

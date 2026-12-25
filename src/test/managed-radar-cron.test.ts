@@ -20,7 +20,8 @@ describe("Lovable Cloud managed radar scheduler security", () => {
     expect(managed).toContain('import("@/lib/digest.runner.server")');
     expect(managed).toContain("await runBackgroundRadar()");
     expect(logic).toContain("const missing = candidates.filter(");
-    expect(logic).toContain('if (!missing.length)');
+    expect(logic).toContain('if (!unhandled.length)');
+    expect(logic).toContain('readChannelReceipts([...missing, ...uncertain], now)');
     expect(github).toContain('createFileRoute("/api/radar-cron")');
   });
 

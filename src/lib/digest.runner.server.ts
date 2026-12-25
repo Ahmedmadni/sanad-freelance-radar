@@ -3,6 +3,7 @@ import { collectAllSources } from "./feeds.functions";
 import { postTelegramChannel } from "./telegram-channel.server";
 import { classifySourceError, safeSourceLabel } from "./source-health";
 import { recoverableDigestSlots, riyadhClock, digestSlotGate, formatDigestParts, type RadarFrequency } from "./digest.logic";
+import { readChannelReceipts, type ChannelReceipt } from "./digest.history.server";
 import { buildDailyArticleMessage } from "./daily-article.server";
 import type { Source } from "./settings";
 import type { Opportunity } from "./opportunities";
@@ -71,30 +72,43 @@ async function getPending(owner: string): Promise<Stored[]> {
   return entries;
 }
 
-async function claimSlot(owner: string, slot: string, now: Date): Promise<boolean> {
-  const { data: existing, error } = await db.from("radar_digest_runs")
-    .select("status,started_at")
-    .eq("user_id", owner).eq("slot_key", slot).maybeSingle();
-  if (error) throw new Error("Read digest state: " + error.message);
-  // Preserve both sent and active-slot protection even if the preflight check raced.
-  if (digestSlotGate(existing, now)) return false;
+type Checkpoint = {
+  user_id: string;
+  slot_key: string;
+  status: string;
+  started_at: string | null;
+  message_count?: number;
+  dispatch_started?: boolean;
+};
+const CHECKPOINT_FIELDS = "user_id,slot_key,status,started_at,message_count,dispatch_started";
 
+function channelGate(rows: Checkpoint[], now: Date) {
+  const gates = rows.map((row) => digestSlotGate(row, now));
+  return gates.includes("already-handled") ? "already-handled" as const :
+    gates.includes("in-progress") ? "in-progress" as const : null;
+}
+
+async function claimSlot(owner: string, slot: string, now: Date): Promise<boolean> {
+  const rows = await requireOk<Checkpoint[]>(
+    await db.from("radar_digest_runs").select(CHECKPOINT_FIELDS).eq("slot_key", slot),
+    "Read channel digest state",
+  );
+  if (channelGate(rows ?? [], now)) return false;
+  const existing = (rows ?? []).find((row) => row.user_id === owner);
   if (existing) {
-    // Compare-and-swap the observed checkpoint. With two schedulers, simply
-    // writing "sending" would let them both reclaim the same failed/stale slot.
     let claim = db.from("radar_digest_runs")
       .update({ status: "sending", started_at: now.toISOString(), error: null, finished_at: null })
-      .eq("user_id", owner).eq("slot_key", slot)
-      .eq("status", existing.status);
+      .eq("user_id", owner).eq("slot_key", slot).eq("status", existing.status);
     claim = existing.started_at
       ? claim.eq("started_at", existing.started_at)
       : claim.is("started_at", null);
     const { data: claimed, error: updateError } = await claim.select("slot_key");
+    if (updateError?.code === "23505") return false;
     if (updateError) throw new Error("Recover digest state: " + updateError.message);
     if (!claimed || claimed.length !== 1) return false;
   } else {
     const { error: insertError } = await db.from("radar_digest_runs")
-      .insert({ user_id: owner, slot_key: slot, status: "sending" });
+      .insert({ user_id: owner, slot_key: slot, status: "sending", started_at: now.toISOString() });
     if (insertError) {
       if (insertError.code === "23505") return false;
       throw new Error("Claim digest slot: " + insertError.message);
@@ -109,12 +123,34 @@ async function markStatus(owner: string, slot: string, patch: Record<string, unk
   if (error) throw new Error("Save digest status: " + error.message);
 }
 
+async function recordObserved(owner: string, slot: string, receipt: ChannelReceipt) {
+  await markStatus(owner, slot, {
+    status: "observed", opportunity_count: receipt.opportunities,
+    message_count: 1, observed_message_id: receipt.messageId,
+    finished_at: new Date().toISOString(), error: null,
+  });
+}
+
 async function sendDueDigest(owner: string, slot: string, now: Date) {
-  if (!(await claimSlot(owner, slot, now))) return { status: "already-handled" as const };
+  if (!(await claimSlot(owner, slot, now))) return { status: "in-progress" as const };
   let delivered = 0;
   let messageCount = 0;
   try {
+    // Recheck immediately after the atomic claim. A different publisher may
+    // have posted while the sources were being collected.
+    const receipt = (await readChannelReceipts([slot], now)).get(slot);
+    if (receipt) {
+      await recordObserved(owner, slot, receipt);
+      return { status: "already-handled" as const, observed_message_id: receipt.messageId };
+    }
     const pending = await getPending(owner);
+    if (!pending.length) {
+      await markStatus(owner, slot, {
+        status: "empty", opportunity_count: 0, message_count: 0,
+        finished_at: new Date().toISOString(), error: null,
+      });
+      return { status: "no-opportunities" as const, opportunities: 0, telegram_messages: 0 };
+    }
     const items = pending.map((x) => ({
       id: x.opportunity_id,
       title: x.title, platform: x.source, url: x.url, description: x.description,
@@ -123,6 +159,9 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
     }));
     const messages = formatDigestParts(items, slot);
     for (const part of messages) {
+      // Durable intent before the external side effect; a timeout/crash
+      // thereafter must not permit an automatic second publication.
+      await markStatus(owner, slot, { dispatch_started: true });
       await postTelegramChannel(part.text);
       messageCount++;
       // Mark each successfully sent chunk, so retrying never discards unsent work.
@@ -134,10 +173,10 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
         );
       }
       delivered += part.ids.length;
-      await markStatus(owner, slot, { opportunity_count: delivered, message_count: messageCount });
+      await markStatus(owner, slot, { opportunity_count: delivered, message_count: messageCount, dispatch_started: false });
     }
     await markStatus(owner, slot, {
-      status: "sent", opportunity_count: delivered,
+      status: "sent", dispatch_started: false, opportunity_count: delivered,
       message_count: messageCount, finished_at: new Date().toISOString(), error: null,
     });
     return { status: "sent" as const, opportunities: delivered, telegram_messages: messageCount };
@@ -165,17 +204,23 @@ async function sendDailyArticle(owner: string, now: Date) {
     return { status: "already-handled" as const, slot };
   }
   try {
+    const receipt = (await readChannelReceipts([slot], now)).get(slot);
+    if (receipt) {
+      await recordObserved(owner, slot, receipt);
+      return { status: "already-handled" as const, slot };
+    }
     const message = await buildDailyArticleMessage(day);
     if (!message) {
       await markStatus(owner, slot, {
-        status: "sent", opportunity_count: 0, message_count: 0,
+        status: "empty", opportunity_count: 0, message_count: 0,
         finished_at: new Date().toISOString(), error: null,
       });
       return { status: "not-started" as const, slot };
     }
+    await markStatus(owner, slot, { dispatch_started: true });
     await postTelegramChannel(message);
     await markStatus(owner, slot, {
-      status: "sent", opportunity_count: 0, message_count: 1,
+      status: "sent", dispatch_started: false, opportunity_count: 0, message_count: 1,
       finished_at: new Date().toISOString(), error: null,
     });
     return { status: "sent" as const, slot };
@@ -222,24 +267,74 @@ export async function runBackgroundRadar(now = new Date()) {
     // Find missed slots across the previous day as well as today's due slots.
     // A scheduler run at e.g. 02:00 Riyadh can now recover yesterday evening.
     const candidates = recoverableDigestSlots(now, config.sends_per_day);
-    const { data: checkpoints, error: slotError } = await db.from("radar_digest_runs")
-      .select("slot_key,status,started_at")
-      .eq("user_id", config.user_id).in("slot_key", candidates);
-    if (slotError) throw new Error("Check scheduled reports before scanning: " + slotError.message);
-    const checkpointsBySlot = new Map<string, { status: string; started_at: string | null }>(
-      (checkpoints ?? []).map((row: { slot_key: string; status: string; started_at: string | null }) =>
-        [row.slot_key, row]),
+    const checkpoints = await requireOk<Checkpoint[]>(
+      await db.from("radar_digest_runs").select(CHECKPOINT_FIELDS).in("slot_key", candidates),
+      "Check channel reports before scanning",
     );
-    const missing = candidates.filter((slot) => !digestSlotGate(checkpointsBySlot.get(slot) ?? null, now));
-    if (!missing.length) {
-      // Digests are done, but today's article may still be due (or retrying).
-      const article = await sendDailyArticle(config.user_id, now);
-      results.push({
-        status: "already-handled", discovered: 0,
-        sources_ok: 0, sources_failed: 0, skipped_collection: true,
-        checked_slots: candidates.length,
-        article_status: article.status, article_slot: article.slot,
+    const missing = candidates.filter((slot) => !channelGate(
+      (checkpoints ?? []).filter((row) => row.slot_key === slot), now,
+    ));
+    // An earlier send from a different owner/deployment may be visible in
+    // Telegram but absent from this database (#192). Reconcile before collect.
+    // Also reconcile previously ambiguous failed dispatches if a visible
+    // receipt now exists; never convert an active multi-part sender to done.
+    const uncertain = candidates.filter((slot) => !missing.includes(slot) &&
+      channelGate((checkpoints ?? []).filter((row) => row.slot_key === slot), now) === "in-progress" &&
+      (checkpoints ?? []).some((row) => row.slot_key === slot && row.status === "failed" &&
+        (row.dispatch_started || (row.message_count ?? 0) > 0)));
+    // History failure for an already-blocked uncertain send leaves it blocked.
+    // For any missing slot we must have verified coverage before proceeding.
+    const receipts = await readChannelReceipts([...missing, ...uncertain], now).catch((error) => {
+      if (missing.length) throw error;
+      return new Map<string, ChannelReceipt>();
+    });
+    const observed = [];
+    const unhandled = [];
+    for (const slot of uncertain) {
+      const receipt = receipts.get(slot);
+      if (!receipt) continue;
+      for (const row of (checkpoints ?? []).filter((entry) => entry.slot_key === slot && entry.status === "failed")) {
+        // Only failed rows can be reconciled. A concurrent change cannot be overwritten.
+        let update = db.from("radar_digest_runs").update({
+          status: "observed", observed_message_id: receipt.messageId,
+          opportunity_count: receipt.opportunities, message_count: Math.max(1, row.message_count ?? 0),
+          finished_at: new Date().toISOString(), error: null,
+        }).eq("user_id", row.user_id).eq("slot_key", slot).eq("status", "failed");
+        update = row.started_at ? update.eq("started_at", row.started_at) : update.is("started_at", null);
+        await requireOk(await update, "Reconcile prior dispatch");
+      }
+      observed.push({
+        status: "already-handled", slot, observed_message_id: receipt.messageId,
+        discovered: 0, sources_ok: 0, sources_failed: 0, skipped_collection: true, checked_slots: 1,
       });
+    }
+    for (const slot of missing) {
+      const receipt = receipts.get(slot);
+      if (!receipt) { unhandled.push(slot); continue; }
+      const claimed = await claimSlot(config.user_id, slot, now);
+      if (claimed) await recordObserved(config.user_id, slot, receipt);
+      observed.push({
+        status: "already-handled", slot, observed_message_id: receipt.messageId,
+        discovered: 0, sources_ok: 0, sources_failed: 0,
+        skipped_collection: true, checked_slots: 1,
+      });
+    }
+    if (!unhandled.length) {
+      const article = await sendDailyArticle(config.user_id, now);
+      if (observed.length) {
+        results.push(...observed.map((row) => ({
+          ...row, article_status: article.status, article_slot: article.slot,
+        })));
+      } else {
+        results.push({
+          status: candidates.some((slot) => channelGate(
+            (checkpoints ?? []).filter((row) => row.slot_key === slot), now,
+          ) === "in-progress") ? "in-progress" : "already-handled", discovered: 0,
+          sources_ok: 0, sources_failed: 0, skipped_collection: true,
+          checked_slots: candidates.length,
+          article_status: article.status, article_slot: article.slot,
+        });
+      }
       continue;
     }
 
@@ -267,7 +362,7 @@ export async function runBackgroundRadar(now = new Date()) {
     // earlier missed slots are published before the current period.
     // Keep article outcomes as metadata: scheduler gates validate digest statuses only.
     const digestResults = [];
-    for (const slot of missing) {
+    for (const slot of unhandled) {
       const summary = await sendDueDigest(config.user_id, slot, now);
       digestResults.push({
         ...summary,
@@ -291,7 +386,7 @@ export async function runBackgroundRadar(now = new Date()) {
     }
     const article = await sendDailyArticle(config.user_id, now);
     results.push(
-      ...digestResults.map((digest) => ({
+      ...[...observed, ...digestResults].map((digest) => ({
         ...digest,
         article_status: article.status,
         article_slot: article.slot,

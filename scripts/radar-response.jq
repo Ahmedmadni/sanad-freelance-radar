@@ -10,11 +10,11 @@ def legacy_article:
   .status == "daily-article" and (.slot | article_slot) and (.article_status | article_status);
 def digest($version):
   type == "object" and
-  (.status == "sent" or .status == "already-handled" or .status == "in-progress") and
+  (.status == "sent" or .status == "already-handled" or .status == "in-progress" or ($version == 2 and .status == "no-opportunities")) and
   (.discovered | count_value) and (.sources_ok | count_value) and (.sources_failed | count_value) and
   (
     if .skipped_collection == true then
-      .status != "sent" and (.checked_slots | count_value and . > 0) and
+      (.status == "already-handled" or .status == "in-progress") and (.checked_slots | count_value and . > 0) and
       .discovered == 0 and .sources_ok == 0 and .sources_failed == 0
     elif .skipped_collection == false then
       (.slot | digest_slot) and .sources_ok > 0
@@ -22,7 +22,8 @@ def digest($version):
   ) and
   (if $version == 2 then
     (.article_status | article_status) and (.article_slot | article_slot) and
-    (if .status == "sent" then (.opportunities | count_value) and (.telegram_messages | count_value and . > 0)
+    (if .status == "sent" then (.opportunities | count_value and . > 0) and (.telegram_messages | count_value and . > 0)
+     elif .status == "no-opportunities" then .opportunities == 0 and .telegram_messages == 0 and .sources_ok > 0 and .skipped_collection == false
      else true end)
    else
     (if has("article_status") or has("article_slot") then
@@ -58,6 +59,7 @@ if length != 1 or (.[0] | type != "object") then error("expected one JSON object
    owner_count, results: [.results[] | {
      status, discovered, sources_ok, sources_failed, skipped_collection,
      slot: (if (.slot | digest_slot) then .slot else null end),
+     observed_message_id: (if (.observed_message_id | count_value and . > 0) then .observed_message_id else null end),
      checked_slots: (if (.checked_slots | count_value) then .checked_slots else null end),
      article_status: (if (.article_status | article_status) then .article_status else null end),
      article_slot: (if (.article_slot | article_slot) then .article_slot else null end),

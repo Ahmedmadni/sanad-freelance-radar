@@ -12,12 +12,25 @@ on:
       - ".github/workflows/digest-ci.yml"
       - ".github/workflows/radar-watchdog.yml"
       - "scripts/radar-response.jq"
+      - "scripts/test-channel-slot-guard.mjs"
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sanad_test
+          POSTGRES_PASSWORD: sanad_test
+          POSTGRES_DB: sanad_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sanad_test -d sanad_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -26,13 +39,17 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: jq --version
       - run: bun run test
+      - name: Verify channel slot concurrency in disposable PostgreSQL
+        run: bun scripts/test-channel-slot-guard.mjs
       - run: bunx tsc --noEmit
       - run: bun run build
       - name: Changed modules lint
         run: >
           bunx eslint
           src/lib/digest.logic.ts src/lib/digest.logic.test.ts
-          src/lib/digest.runner.server.ts src/lib/digest.functions.ts
+          src/lib/digest.runner.server.ts src/lib/digest.runner.server.test.ts src/lib/digest.functions.ts
+          src/lib/digest.history.server.ts src/lib/digest.history.server.test.ts
+          src/lib/delay-report.runner.server.ts
           src/lib/telegram-channel.server.ts src/lib/telegram-channel.functions.ts
           src/lib/telegram-channel.server.test.ts
           src/lib/feeds.functions.ts src/routes/api/radar-cron.ts

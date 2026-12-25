@@ -59,10 +59,13 @@ export function recoverableDigestSlots(now: Date, frequency: RadarFrequency): st
  * race another Telegram publication. Stale/failed runs can be retried.
  */
 export function digestSlotGate(
-  existing: { status: string; started_at: string | null } | null,
+  existing: { status: string; started_at: string | null; message_count?: number; dispatch_started?: boolean } | null,
   now: Date,
 ): "already-handled" | "in-progress" | null {
-  if (existing?.status === "sent") return "already-handled";
+  if (existing && ["sent", "empty", "observed"].includes(existing.status)) return "already-handled";
+  // A crash after Telegram accepted a request but before its DB update is
+  // ambiguous. Do not automatically replay a partial or uncertain delivery.
+  if (existing?.dispatch_started || (existing?.message_count ?? 0) > 0) return "in-progress";
   if (existing?.status !== "sending" || !existing.started_at) return null;
   const elapsed = now.getTime() - new Date(existing.started_at).getTime();
   return Number.isFinite(elapsed) && elapsed >= -60_000 && elapsed < 30 * 60_000
@@ -208,7 +211,7 @@ export function formatDigestParts(
   if (maxChars < 600 || maxChars > 4096) throw new Error("Telegram message limit is invalid");
   const header = primaryHeader(slot, items.length);
   if (!items.length) {
-    return [{ text: header + "\n\n✨ لا توجد فرص جديدة منذ التقرير السابق.\n" + CHANNEL_FOOTER, ids: [] }];
+    return [];
   }
 
   // Calculate the worst possible header size before packing, including page
