@@ -1,6 +1,6 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import { telegramChannelId } from "./telegram-channel.server";
-import { riyadhClock } from "./digest.logic";
+import { SANAD_PUBLIC_USERNAME, telegramChannelId, verifyTelegramChannelDestination } from "./telegram-channel.server";
+import { ChannelHistoryForbiddenError, riyadhClock } from "./digest.logic";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -77,22 +77,13 @@ export function identifyReceipt(post: ChannelPost, slot: string): ChannelReceipt
 
 async function publicUsername(): Promise<string> {
   const channel = telegramChannelId(process.env["TELEGRAM_CHANNEL_ID"]);
-  if (channel.startsWith("@")) return channel.slice(1);
-  // A numeric destination must resolve to its own public username; never
-  // infer a different channel from a hard-coded alias.
-  const token = process.env["TELEGRAM_BOT_TOKEN"]?.trim();
-  if (!token) throw new Error("Cannot verify public channel destination");
-  try {
-    const response = await fetch("https://api.telegram.org/bot" + token + "/getChat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: channel }), signal: AbortSignal.timeout(8000),
-    });
-    const body = await response.json() as { ok?: boolean; result?: { id?: number; type?: string; username?: string } };
-    const name = body.result?.username;
-    if (response.ok && body.ok && body.result?.type === "channel" &&
-        String(body.result.id) === channel && name && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(name)) return name;
-  } catch { /* Fixed diagnostic, never leak a bot-token URL. */ }
-  throw new Error("Cannot verify public channel destination");
+  if (channel.startsWith("@")) {
+    if (channel.slice(1).toLowerCase() !== SANAD_PUBLIC_USERNAME.toLowerCase()) {
+      throw new Error("Cannot verify public channel destination");
+    }
+    return SANAD_PUBLIC_USERNAME;
+  }
+  return (await verifyTelegramChannelDestination()).username;
 }
 
 /**
@@ -118,6 +109,7 @@ export async function readChannelReceipts(slots: string[], now: Date): Promise<M
         cache: "no-store", redirect: "error", headers: { "Cache-Control": "no-cache" },
         signal: AbortSignal.timeout(8000),
       });
+      if (response.status === 403) throw new ChannelHistoryForbiddenError(receipts);
       const date = Date.parse(response.headers.get("date") ?? "");
       const age = Number(response.headers.get("age") ?? "0");
       if (!response.ok || !response.headers.get("content-type")?.includes("text/html") ||
@@ -126,7 +118,8 @@ export async function readChannelReceipts(slots: string[], now: Date): Promise<M
       const html = await response.text();
       if (html.length > 2_000_000) throw new Error("Oversized channel history");
       posts = parseChannelPage(html, username);
-    } catch {
+    } catch (error) {
+      if (error instanceof ChannelHistoryForbiddenError) throw error;
       throw new Error("Public channel history could not be verified; digest recovery withheld");
     }
     const oldest = posts[0]!;

@@ -52,7 +52,7 @@ jobs:
           if ! curl --fail --silent --show-error --max-time 20 \
             -H "Authorization: Bearer $SANAD_DIGEST_CRON_SECRET" \
             -o "$readiness_file" "$SANAD_DIGEST_URL" ||
-            ! jq -e '.delivery_guard == "channel-slot-v1" and .contract_version == 2' "$readiness_file" >/dev/null; then
+            ! jq -e '.delivery_guard == "channel-slot-v1" and .receipt_guard == "telegram-ack-v1" and .contract_version == 2' "$readiness_file" >/dev/null; then
             echo "::error::Channel delivery guard is not ready; no recovery POST sent."
             exit 1
           fi
@@ -76,11 +76,14 @@ jobs:
           if jq -e '.legacy_article_normalized' "$normalized_file" >/dev/null; then
             echo "::warning::Legacy daily-article response detected; publish the current server build to use digest contract v2."
           fi
-          if ! jq -e '.contract_version == 2' "$normalized_file" >/dev/null; then
+          if ! jq -e '.contract_version == 2 and .delivery_evidence_version == 1' "$normalized_file" >/dev/null; then
             echo "::error::Unexpected legacy delivery response; no replay."
             exit 1
           fi
           jq . "$normalized_file"
+          if jq -e '(.unverified_prior_slots | length) > 0 or (.history_withheld_slots | length) > 0' "$normalized_file" >/dev/null; then
+            echo "::warning::Prior delivery is unverified or history is withheld; no historical replay authorized."
+          fi
           echo "### Sanad watchdog report (UTC)" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.results[] |
             "- status: " + .status
