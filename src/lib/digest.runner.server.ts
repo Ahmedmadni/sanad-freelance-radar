@@ -1,8 +1,8 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { collectAllSources } from "./feeds.functions";
-import { postTelegramChannel } from "./telegram-channel.server";
+import { prepareTelegramChannelSender, verifyTelegramChannelDestination } from "./telegram-channel.server";
 import { classifySourceError, safeSourceLabel } from "./source-health";
-import { recoverableDigestSlots, riyadhClock, digestSlotGate, formatDigestParts, type RadarFrequency } from "./digest.logic";
+import { recoverableDigestSlots, riyadhClock, digestSlotGate, formatDigestParts, ChannelHistoryForbiddenError, cutoverCoversSlot, freshCutoverSlot, type SharedChannelCutover, type RadarFrequency } from "./digest.logic";
 import { readChannelReceipts, type ChannelReceipt } from "./digest.history.server";
 import { buildDailyArticleMessage } from "./daily-article.server";
 import type { Source } from "./settings";
@@ -79,8 +79,50 @@ type Checkpoint = {
   started_at: string | null;
   message_count?: number;
   dispatch_started?: boolean;
+  observed_message_id?: number | null;
+  telegram_chat_id?: string | null;
+  telegram_message_ids?: number[];
 };
-const CHECKPOINT_FIELDS = "user_id,slot_key,status,started_at,message_count,dispatch_started";
+const CHECKPOINT_FIELDS = "user_id,slot_key,status,started_at,message_count,dispatch_started,observed_message_id,telegram_chat_id,telegram_message_ids";
+
+/** Only a row explicitly approved in the shared DB can activate this path.
+ * getChat independently verifies the same canonical destination; no send. */
+async function readSharedCutover() {
+  return requireOk<SharedChannelCutover | null>(
+    await db.from("radar_channel_delivery_cutover")
+      .select("channel_chat_id,starts_at,confirmed_at,all_publishers_share_claim").eq("singleton", true).maybeSingle(),
+    "Read shared channel cutover",
+  );
+}
+
+export async function verifiedFreshCutoverSlots(slots: string[], now: Date): Promise<Map<string, string>> {
+  const cutover = await readSharedCutover();
+  const eligible = slots.filter((slot) => freshCutoverSlot(slot, now, cutover));
+  if (!eligible.length || !cutover) return new Map();
+  const destination = await verifyTelegramChannelDestination();
+  if (destination.chatId !== cutover.channel_chat_id) throw new Error("Shared channel cutover destination mismatch");
+  return new Map(eligible.map((slot) => [slot, cutover.channel_chat_id]));
+}
+
+async function checkReceiptAfterClaim(slot: string, now: Date) {
+  try {
+    const receipt = (await readChannelReceipts([slot], now)).get(slot);
+    // In cutover mode the sender must still target the specifically confirmed
+    // numeric channel, even if the public history is reachable.
+    const cutover = await readSharedCutover();
+    const requiredChatId = cutover && cutoverCoversSlot(slot, now, cutover) ? cutover.channel_chat_id : undefined;
+    return { receipt, requiredChatId, history_mode: "public-history" as const };
+  } catch (error) {
+    if (!(error instanceof ChannelHistoryForbiddenError)) throw error;
+    const positive = error.observed.get(slot);
+    if (positive) return { receipt: positive, requiredChatId: undefined, history_mode: "public-history" as const };
+    const requiredChatId = (await verifiedFreshCutoverSlots([slot], now)).get(slot);
+    if (!requiredChatId) throw error;
+    // Fresh cutover slot only: prior shared DB claim protects against other
+    // upgraded writers. No history assumption or historical replay.
+    return { receipt: undefined, requiredChatId, history_mode: "shared-cutover" as const };
+  }
+}
 
 function channelGate(rows: Checkpoint[], now: Date) {
   const gates = rows.map((row) => digestSlotGate(row, now));
@@ -97,7 +139,7 @@ async function claimSlot(owner: string, slot: string, now: Date): Promise<boolea
   const existing = (rows ?? []).find((row) => row.user_id === owner);
   if (existing) {
     let claim = db.from("radar_digest_runs")
-      .update({ status: "sending", started_at: now.toISOString(), error: null, finished_at: null })
+      .update({ status: "sending", started_at: now.toISOString(), error: null, finished_at: null, delivery_guard_version: 1 })
       .eq("user_id", owner).eq("slot_key", slot).eq("status", existing.status);
     claim = existing.started_at
       ? claim.eq("started_at", existing.started_at)
@@ -108,7 +150,7 @@ async function claimSlot(owner: string, slot: string, now: Date): Promise<boolea
     if (!claimed || claimed.length !== 1) return false;
   } else {
     const { error: insertError } = await db.from("radar_digest_runs")
-      .insert({ user_id: owner, slot_key: slot, status: "sending", started_at: now.toISOString() });
+      .insert({ user_id: owner, slot_key: slot, status: "sending", started_at: now.toISOString(), delivery_guard_version: 1 });
     if (insertError) {
       if (insertError.code === "23505") return false;
       throw new Error("Claim digest slot: " + insertError.message);
@@ -135,10 +177,12 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
   if (!(await claimSlot(owner, slot, now))) return { status: "in-progress" as const };
   let delivered = 0;
   let messageCount = 0;
+  const messageIds: number[] = [];
+  let telegramChatId: string | null = null;
   try {
     // Recheck immediately after the atomic claim. A different publisher may
     // have posted while the sources were being collected.
-    const receipt = (await readChannelReceipts([slot], now)).get(slot);
+    const { receipt, requiredChatId, history_mode } = await checkReceiptAfterClaim(slot, now);
     if (receipt) {
       await recordObserved(owner, slot, receipt);
       return { status: "already-handled" as const, observed_message_id: receipt.messageId };
@@ -149,7 +193,7 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
         status: "empty", opportunity_count: 0, message_count: 0,
         finished_at: new Date().toISOString(), error: null,
       });
-      return { status: "no-opportunities" as const, opportunities: 0, telegram_messages: 0 };
+      return { status: "no-opportunities" as const, opportunities: 0, telegram_messages: 0, history_mode };
     }
     const items = pending.map((x) => ({
       id: x.opportunity_id,
@@ -158,12 +202,24 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
       employment: x.employment ?? undefined, workMode: x.work_mode ?? undefined,
     }));
     const messages = formatDigestParts(items, slot);
+    const sender = await prepareTelegramChannelSender(requiredChatId);
     for (const part of messages) {
       // Durable intent before the external side effect; a timeout/crash
       // thereafter must not permit an automatic second publication.
       await markStatus(owner, slot, { dispatch_started: true });
-      await postTelegramChannel(part.text);
+      const accepted = await sender.post(part.text);
+      if ((telegramChatId && telegramChatId !== accepted.chatId) || messageIds.includes(accepted.messageId)) {
+        throw new Error("Telegram receipt changed destination or repeated a message ID; reconcile before replay");
+      }
+      telegramChatId = accepted.chatId;
+      messageIds.push(accepted.messageId);
       messageCount++;
+      // Persist the verified receipt before marking opportunities notified.
+      // A failure here or later leaves a durable intent, never a blind replay.
+      await markStatus(owner, slot, {
+        telegram_chat_id: telegramChatId, telegram_message_ids: messageIds,
+        message_count: messageCount, dispatch_started: true,
+      });
       // Mark each successfully sent chunk, so retrying never discards unsent work.
       for (let i = 0; i < part.ids.length; i += BATCH_SIZE) {
         await requireOk(
@@ -177,9 +233,11 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
     }
     await markStatus(owner, slot, {
       status: "sent", dispatch_started: false, opportunity_count: delivered,
-      message_count: messageCount, finished_at: new Date().toISOString(), error: null,
+      message_count: messageCount, telegram_chat_id: telegramChatId, telegram_message_ids: messageIds,
+      finished_at: new Date().toISOString(), error: null,
     });
-    return { status: "sent" as const, opportunities: delivered, telegram_messages: messageCount };
+    return { status: "sent" as const, opportunities: delivered, telegram_messages: messageCount,
+      telegram_message_ids: messageIds, history_mode };
   } catch (error) {
     await markStatus(owner, slot, {
       status: "failed", opportunity_count: delivered, message_count: messageCount,
@@ -204,7 +262,7 @@ async function sendDailyArticle(owner: string, now: Date) {
     return { status: "already-handled" as const, slot };
   }
   try {
-    const receipt = (await readChannelReceipts([slot], now)).get(slot);
+    const { receipt, requiredChatId, history_mode } = await checkReceiptAfterClaim(slot, now);
     if (receipt) {
       await recordObserved(owner, slot, receipt);
       return { status: "already-handled" as const, slot };
@@ -217,13 +275,15 @@ async function sendDailyArticle(owner: string, now: Date) {
       });
       return { status: "not-started" as const, slot };
     }
+    const sender = await prepareTelegramChannelSender(requiredChatId);
     await markStatus(owner, slot, { dispatch_started: true });
-    await postTelegramChannel(message);
+    const accepted = await sender.post(message);
     await markStatus(owner, slot, {
       status: "sent", dispatch_started: false, opportunity_count: 0, message_count: 1,
+      telegram_chat_id: accepted.chatId, telegram_message_ids: [accepted.messageId],
       finished_at: new Date().toISOString(), error: null,
     });
-    return { status: "sent" as const, slot };
+    return { status: "sent" as const, slot, message_id: accepted.messageId, history_mode };
   } catch (error) {
     await markStatus(owner, slot, {
       status: "failed", opportunity_count: 0, message_count: 0,
@@ -263,14 +323,24 @@ export async function runBackgroundRadar(now = new Date()) {
     "Read digest preferences",
   );
   const results: unknown[] = [];
+  const unverifiedPriorSlots = new Set<string>();
+  const historyWithheldSlots = new Set<string>();
   for (const config of configs ?? []) {
     // Find missed slots across the previous day as well as today's due slots.
     // A scheduler run at e.g. 02:00 Riyadh can now recover yesterday evening.
     const candidates = recoverableDigestSlots(now, config.sends_per_day);
     const checkpoints = await requireOk<Checkpoint[]>(
-      await db.from("radar_digest_runs").select(CHECKPOINT_FIELDS).in("slot_key", candidates),
+      await db.from("radar_digest_runs").select(CHECKPOINT_FIELDS)
+        .in("slot_key", [...candidates, riyadhClock(now).day + "-article"]),
       "Check channel reports before scanning",
     );
+    // Historical sent rows are terminal for replay, but are not proof of
+    // intended channel acceptance. Surface them without rewriting history.
+    for (const row of checkpoints ?? []) {
+      if (row.status === "sent" && !row.observed_message_id && !(row.telegram_message_ids?.length)) {
+        unverifiedPriorSlots.add(row.slot_key);
+      }
+    }
     const missing = candidates.filter((slot) => !channelGate(
       (checkpoints ?? []).filter((row) => row.slot_key === slot), now,
     ));
@@ -284,9 +354,21 @@ export async function runBackgroundRadar(now = new Date()) {
         (row.dispatch_started || (row.message_count ?? 0) > 0)));
     // History failure for an already-blocked uncertain send leaves it blocked.
     // For any missing slot we must have verified coverage before proceeding.
-    const receipts = await readChannelReceipts([...missing, ...uncertain], now).catch((error) => {
-      if (missing.length) throw error;
-      return new Map<string, ChannelReceipt>();
+    const receipts = await readChannelReceipts([...missing, ...uncertain], now).catch(async (error) => {
+      if (!(error instanceof ChannelHistoryForbiddenError)) {
+        if (missing.length) throw error;
+        return new Map<string, ChannelReceipt>();
+      }
+      const observed = new Map(error.observed);
+      const unresolved = missing.filter((slot) => !observed.has(slot));
+      if (unresolved.length) {
+        const eligible = await verifiedFreshCutoverSlots([...candidates, riyadhClock(now).day + "-article"], now);
+        if (!eligible.size && !observed.size) throw error;
+        // A positive verified page is never discarded just because a later
+        // page was forbidden. Only fresh unresolved slots may use the claim.
+        for (const slot of unresolved) if (!eligible.has(slot)) historyWithheldSlots.add(slot);
+      }
+      return observed;
     });
     const observed = [];
     const unhandled = [];
@@ -309,6 +391,7 @@ export async function runBackgroundRadar(now = new Date()) {
       });
     }
     for (const slot of missing) {
+      if (historyWithheldSlots.has(slot)) continue;
       const receipt = receipts.get(slot);
       if (!receipt) { unhandled.push(slot); continue; }
       const claimed = await claimSlot(config.user_id, slot, now);
@@ -324,15 +407,19 @@ export async function runBackgroundRadar(now = new Date()) {
       if (observed.length) {
         results.push(...observed.map((row) => ({
           ...row, article_status: article.status, article_slot: article.slot,
+          article_message_id: "message_id" in article ? article.message_id : undefined,
+        article_history_mode: "history_mode" in article ? article.history_mode : undefined,
         })));
       } else {
         results.push({
-          status: candidates.some((slot) => channelGate(
+          status: (candidates.some((slot) => historyWithheldSlots.has(slot) || channelGate(
             (checkpoints ?? []).filter((row) => row.slot_key === slot), now,
-          ) === "in-progress") ? "in-progress" : "already-handled", discovered: 0,
+          ) === "in-progress")) ? "in-progress" : "already-handled", discovered: 0,
           sources_ok: 0, sources_failed: 0, skipped_collection: true,
           checked_slots: candidates.length,
           article_status: article.status, article_slot: article.slot,
+          article_message_id: "message_id" in article ? article.message_id : undefined,
+        article_history_mode: "history_mode" in article ? article.history_mode : undefined,
         });
       }
       continue;
@@ -390,8 +477,14 @@ export async function runBackgroundRadar(now = new Date()) {
         ...digest,
         article_status: article.status,
         article_slot: article.slot,
+        article_message_id: "message_id" in article ? article.message_id : undefined,
+        article_history_mode: "history_mode" in article ? article.history_mode : undefined,
       })),
     );
   }
-  return { contract_version: 2 as const, timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results };
+  return { contract_version: 2 as const, delivery_evidence_version: 1 as const,
+    timestamp: now.toISOString(), owner_count: configs?.length ?? 0, results,
+    unverified_prior_slots: [...unverifiedPriorSlots].sort(),
+    history_withheld_slots: [...historyWithheldSlots].sort(),
+  };
 }

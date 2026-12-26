@@ -29,12 +29,45 @@ export const Route = createFileRoute("/api/radar-cron")({
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const db = supabaseAdmin as any;
           const { error } = await db.from("radar_digest_runs")
-            .select("dispatch_started,observed_message_id").limit(0);
+            .select("dispatch_started,observed_message_id,delivery_guard_version,telegram_chat_id,telegram_message_ids").limit(0);
           if (error) throw new Error("Channel guard schema unavailable");
           const { error: lockError } = await db.from("radar_channel_slot_locks").select("slot_key").limit(0);
           if (lockError) throw new Error("Channel guard lock unavailable");
-          return Response.json({ delivery_guard: "channel-slot-v1", contract_version: 2 },
-            { headers: { "Cache-Control": "no-store" } });
+          const { error: cutoverError } = await db.from("radar_channel_delivery_cutover").select("starts_at,channel_chat_id").limit(0);
+          if (cutoverError) throw new Error("Channel receipt schema unavailable");
+          const { verifyTelegramChannelDestination } = await import("@/lib/telegram-channel.server");
+          const destination = await verifyTelegramChannelDestination();
+          const ready = { delivery_guard: "channel-slot-v1", receipt_guard: "telegram-ack-v1",
+            contract_version: 2, expected_channel: destination.username };
+          // Owner-authenticated diagnostic for the actual deployed runtime.
+          // Read-only getChat, public GET/parser, and shared cutover SELECT.
+          // Deliberately no sender, source scan, claim, update, or test post.
+          if (new URL(request.url).searchParams.get("history_check") === "1") {
+            const { readChannelReceipts } = await import("@/lib/digest.history.server");
+            const { ChannelHistoryForbiddenError, recoverableDigestSlots, riyadhClock } = await import("@/lib/digest.logic");
+            const { verifiedFreshCutoverSlots } = await import("@/lib/digest.runner.server");
+            const now = new Date();
+            const slots = [...recoverableDigestSlots(now, 2), riyadhClock(now).day + "-article"];
+            try {
+              const receipts = await readChannelReceipts(slots, now);
+              return Response.json({ ...ready, checked_at: now.toISOString(), history_status: "verified",
+                checked_slots: slots, observed: [...receipts].map(([slot, receipt]) => ({
+                  slot, message_id: receipt.messageId, opportunities: receipt.opportunities,
+                })),
+              }, { headers: { "Cache-Control": "no-store" } });
+            } catch (error) {
+              const forbidden = error instanceof ChannelHistoryForbiddenError;
+              const eligible = forbidden ? await verifiedFreshCutoverSlots(slots, now).catch(() => new Map()) : new Map();
+              return Response.json({ ...ready, checked_at: now.toISOString(),
+                history_status: forbidden ? "forbidden-403" : "unverified",
+                observed_partial: error instanceof ChannelHistoryForbiddenError
+                  ? [...error.observed].map(([slot, receipt]) => ({ slot, message_id: receipt.messageId, opportunities: receipt.opportunities }))
+                  : [],
+                fresh_cutover_slots: [...eligible.keys()],
+              }, { headers: { "Cache-Control": "no-store" } });
+            }
+          }
+          return Response.json(ready, { headers: { "Cache-Control": "no-store" } });
         } catch {
           return Response.json({ error: "Channel guard not ready" }, { status: 503 });
         }

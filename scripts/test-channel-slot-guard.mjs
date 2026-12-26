@@ -7,6 +7,7 @@ const A = "00000000-0000-0000-0000-000000000001";
 const B = "00000000-0000-0000-0000-000000000002";
 const migration = readFileSync("supabase/migrations/20261109070000_radar_daily_digest.sql", "utf8");
 const guard = readFileSync("supabase/migrations/20261225093000_channel_slot_guard.sql", "utf8");
+const receiptMigration = readFileSync("supabase/migrations/20261226100000_channel_delivery_receipts.sql", "utf8");
 try {
   await sql.unsafe(`
     CREATE ROLE anon;
@@ -22,6 +23,8 @@ try {
   await sql`INSERT INTO public.radar_digest_runs(user_id,slot_key,status,message_count,opportunity_count)
     VALUES (${A},'history','sent',1,5), (${B},'history','sent',1,5), (${A},'previous-owner','sent',1,5)`;
   await sql.unsafe(guard);
+  await sql.unsafe(receiptMigration);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM public.radar_channel_delivery_cutover`)[0].n, 0);
   assert.equal((await sql`SELECT count(*)::int AS n FROM public.radar_digest_runs WHERE slot_key='history'`)[0].n, 2);
   const claim = (client, user, slot) => client`INSERT INTO public.radar_digest_runs(user_id,slot_key,status) VALUES (${user},${slot},'sending')`;
   await assert.rejects(claim(sql, B, "previous-owner"), (err) => err.code === "23505");
@@ -59,7 +62,46 @@ try {
     await tx`SET LOCAL ROLE authenticated`;
     await tx`SELECT * FROM public.radar_channel_slot_locks`;
   }), (err) => err.code === "42501");
-  console.log("Channel slot migration: legacy rows, cross-owner exclusion, simultaneous claims, uncertain dispatch, terminal empty/observed, safe retry, RLS passed");
+  // Future-slot cutover is operator-only and cannot be backdated.
+  await assert.rejects(sql`INSERT INTO public.radar_channel_delivery_cutover(channel_chat_id,starts_at,confirmed_at,all_publishers_share_claim)
+    VALUES ('-1001234567890',now()-interval '1 day',now()-interval '2 days',true)`, err => err.code === "23514");
+  const [future] = await sql`SELECT (((clock_timestamp() AT TIME ZONE 'Asia/Riyadh')::date + 1) + time '08:00')
+      AT TIME ZONE 'Asia/Riyadh' AS start_at,
+    to_char((clock_timestamp() AT TIME ZONE 'Asia/Riyadh')::date + 1,'YYYY-MM-DD') AS day`;
+  await sql`INSERT INTO public.radar_channel_delivery_cutover(channel_chat_id,starts_at,all_publishers_share_claim)
+    VALUES ('-1001234567890',${future.start_at},true)`;
+  const fresh = future.day + "-morning";
+  const freshEvening = future.day + "-evening";
+  const claimVerified = (client, user, slot) => client`INSERT INTO public.radar_digest_runs(user_id,slot_key,status,delivery_guard_version)
+    VALUES (${user},${slot},'sending',1)`;
+  // Old same-DB code is rejected before dispatch, not only at terminal update.
+  await assert.rejects(claim(sql, A, fresh), err => err.code === "23514");
+  await claimVerified(sql, A, fresh);
+  await assert.rejects(sql`UPDATE public.radar_digest_runs SET status='sent',message_count=1 WHERE slot_key=${fresh}`,
+    err => err.code === "23514");
+  await assert.rejects(sql`UPDATE public.radar_digest_runs SET status='sent',message_count=1,telegram_chat_id='-1009999999999',telegram_message_ids=ARRAY[701::bigint] WHERE slot_key=${fresh}`,
+    err => err.code === "23514");
+  await assert.rejects(sql`UPDATE public.radar_digest_runs SET status='sent',message_count=2,telegram_chat_id='-1001234567890',telegram_message_ids=ARRAY[701::bigint,701::bigint] WHERE slot_key=${fresh}`,
+    err => err.code === "23514");
+  await sql`UPDATE public.radar_digest_runs SET status='sent',message_count=1,telegram_chat_id='-1001234567890',telegram_message_ids=ARRAY[701::bigint] WHERE slot_key=${fresh}`;
+  await assert.rejects(claimVerified(sql, B, fresh), err => err.code === "23505");
+  let readyFresh;
+  const insertedFresh = new Promise(resolve => { readyFresh = resolve; });
+  const freshFirst = sql.begin(async (tx) => {
+    await claimVerified(tx, A, freshEvening);
+    readyFresh();
+    await tx`SELECT pg_sleep(0.4)`;
+  });
+  await insertedFresh;
+  await Promise.all([freshFirst, assert.rejects(claimVerified(sql,B,freshEvening), err => err.code === "23505")]);
+  await sql`UPDATE public.radar_digest_runs SET status='failed',dispatch_started=true WHERE slot_key=${freshEvening}`;
+  await assert.rejects(claimVerified(sql,B,freshEvening), err => err.code === "23505");
+  await assert.rejects(sql.begin(async (tx) => {
+    await tx`SET LOCAL ROLE authenticated`;
+    await tx`SELECT * FROM public.radar_channel_delivery_cutover`;
+  }), err => err.code === "42501");
+  assert.equal((await sql`SELECT count(*)::int AS n FROM public.radar_digest_runs WHERE slot_key='history' AND cardinality(telegram_message_ids)=0`)[0].n, 2);
+  console.log("Channel slot migration: legacy rows preserved, concurrent claims and uncertain dispatch excluded, future cutover and verified receipts enforced, legacy publisher blocked at claim, RLS passed");
 } finally {
   await sql.end();
 }

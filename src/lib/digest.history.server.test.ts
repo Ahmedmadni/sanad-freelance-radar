@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { identifyReceipt, parseChannelPage, readChannelReceipts } from "./digest.history.server";
-import { formatDigestParts } from "./digest.logic";
+import { ChannelHistoryForbiddenError, formatDigestParts } from "./digest.logic";
 
 const now = new Date("2026-12-25T09:18:39Z");
 const channel = "Radar_4_Jobs";
@@ -54,6 +54,19 @@ describe("read-only delivery evidence", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect(await readChannelReceipts(["2026-12-25-morning"], now)).toEqual(new Map());
     expect(String(fetchMock.mock.calls[1]![0])).toContain("?before=151");
+  });
+  it("preserves an observed receipt if the next history page returns 403", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(page(post(151, "2026-12-25T06:40:00Z", morning)))
+      .mockResolvedValueOnce(new Response("blocked", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await readChannelReceipts(["2026-12-25-morning", "2026-12-24-evening"], now);
+      throw new Error("Expected 403");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ChannelHistoryForbiddenError);
+      expect((error as ChannelHistoryForbiddenError).observed.get("2026-12-25-morning")).toEqual({ messageId: 151, opportunities: 5 });
+    }
   });
   it("fails closed on blocked pages, stale pages, and incomplete pagination", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("blocked", { status: 403 })));
