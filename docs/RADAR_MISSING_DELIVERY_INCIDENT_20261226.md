@@ -18,8 +18,9 @@ Ahmed relayed Muse's signed-in Telegram Web **read-only** channel inspection of
 153](https://t.me/Radar_4_Jobs/153). These six posts were actually observed, not
 missing. Muse observed four genuine opportunities once on 26 evening and one
 genuine opportunity once on 27 morning; no duplicate and no zero report in those
-two slots. Exact live message IDs or raw HTML for the six later posts were not
-supplied; do not invent IDs or claim independent parsing of them.
+two slots. Exact live message IDs or raw HTML were not supplied with Muse’s
+initial correction; the independent public parser proof below subsequently
+identified the actual IDs 154–159.
 
 Independent Lovable database SELECT (27 Dec, read-only) matched all **6/6**
 reported slots with exactly one terminal row and one message each:
@@ -32,6 +33,31 @@ reported slots with exactly one terminal row and one message each:
 | 26 evening | 23:43, 4 genuine opportunities once | sent | 4 | 1 | 26 Dec 23:43:39 |
 | 27 article | 08:40, article | sent | 0 | 1 | 27 Dec 08:40:10 |
 | 27 morning | 10:25, 1 genuine opportunity once | sent | 1 | 1 | 27 Dec 10:25:16 |
+
+**Independent live public parser confirmation, 27 Dec 12:41:31 Riyadh:**
+the PR-only [Scheduled digest verification job](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52089537591/job/161064805704)
+on commit [1787598eba55ac946f4fbdf061684fdfaf979373](https://github.com/Ahmedmadni/sanad-freelance-radar/commit/1787598eba55ac946f4fbdf061684fdfaf979373)
+ran the real parser against the public preview via GET only. One HTTP 200,
+`history_status=verified`; six of six slots recognized with the following actual
+public message IDs and counts. This is independent confirmation of Muse and
+the legacy ledger, from GitHub Actions egress **not** Lovable deployment egress.
+
+| Slot | Actual message | Opportunities parsed |
+|---|---|---:|
+| 25 evening | [154](https://t.me/Radar_4_Jobs/154) | 1 |
+| 26 morning | [155](https://t.me/Radar_4_Jobs/155) | 0 |
+| 26 article | [156](https://t.me/Radar_4_Jobs/156) | 0 (article) |
+| 26 evening | [157](https://t.me/Radar_4_Jobs/157) | 4 |
+| 27 article | [158](https://t.me/Radar_4_Jobs/158) | 0 (article) |
+| 27 morning | [159](https://t.me/Radar_4_Jobs/159) | 1 |
+
+The same job passed all 240 tests and the real disposable PostgreSQL
+concurrency/future cutover/receipt/legacy publisher guard. The public probe
+explicitly reported `deployment_worker_verified=false`; no production
+credentials, database, cron invocation or Telegram POST were used. The parser
+selects an observed receipt per slot; the claim of no duplicate in the two
+slots is Muse's signed-in inspection plus the single legacy DB rows, not an
+exhaustive absence proof from the parser alone.
 
 Existing already-completed GitHub logs (no rerun) corroborate that
 [digest #277](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52005990908/job/160796980414)
@@ -167,7 +193,8 @@ notifications to guess or replay.
   Bot API or database. It records HTTP status and observed public message IDs
   if accessible; 403/unverified is explicitly **not** deployed verification.
   This is a separate isolated GitHub Actions environment, not a Lovable worker.
-  The actual local 403 and the synthetic fixtures use the exact parser and
+  As recorded above, that runner returned HTTP 200 and actual IDs 154–159
+  (6/6). The actual local 403 and the synthetic fixtures use the exact parser and
   verify the six Muse-reported slot/date/count shapes, preserving positive
   observations when subsequent pagination returns 403. Fixture IDs 901–906
   are synthetic, not live IDs.
