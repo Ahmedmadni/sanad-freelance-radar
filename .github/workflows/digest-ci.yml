@@ -13,6 +13,8 @@ on:
       - ".github/workflows/radar-watchdog.yml"
       - "scripts/radar-response.jq"
       - "scripts/test-channel-slot-guard.mjs"
+      - "scripts/probe-public-channel-history.ts"
+      - "docs/RADAR_MISSING_DELIVERY_INCIDENT_20261226.md"
 permissions:
   contents: read
 jobs:
@@ -39,6 +41,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: jq --version
       - run: bun run test
+      - name: Observe public preview with the exact parser (read-only; blocked is explicitly unverified)
+        run: bun scripts/probe-public-channel-history.ts
       - name: Verify channel slot concurrency in disposable PostgreSQL
         run: bun scripts/test-channel-slot-guard.mjs
       - run: bunx tsc --noEmit

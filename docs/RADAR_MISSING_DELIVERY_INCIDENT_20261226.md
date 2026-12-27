@@ -1,21 +1,60 @@
-# Sanad — missing evening 25 Dec and morning 26 Dec
+# Sanad — corrected delivery evidence (25–27 Dec 2026)
 
-Read-only incident investigation, 26 December 2026 Riyadh. Main and the
-connected published Lovable project point to
-[`a031c55ff254b9258aab6de8ad6d6074bcaaf1f8`](https://github.com/Ahmedmadni/sanad-freelance-radar/commit/a031c55ff254b9258aab6de8ad6d6074bcaaf1f8).
-This proposed change is stacked on Draft [#22](https://github.com/Ahmedmadni/sanad-freelance-radar/pull/22),
-`344ef893f05b9f43a66058854e286ef9b27080a6`. It does not change production data,
-invoke a scheduled/recovery endpoint, send a test message, replay, merge, or deploy.
+Read-only investigation on 26 December, corrected 27 December 2026 Riyadh.
+The previous assumption of missing channel posts is **withdrawn**. It was an
+observation limitation, not a proven delivery failure. Main and Lovable project
+metadata (published=true, latest commit) point to
+[`a031c55ff254b9258aab6de8ad6d6074bcaaf1f8`](https://github.com/Ahmedmadni/sanad-freelance-radar/commit/a031c55ff254b9258aab6de8ad6d6074bcaaf1f8);
+project metadata alone does not attest the deployed process's exact source.
+This Draft [#23](https://github.com/Ahmedmadni/sanad-freelance-radar/pull/23) is
+stacked on Draft [#22](https://github.com/Ahmedmadni/sanad-freelance-radar/pull/22),
+`344ef893f05b9f43a66058854e286ef9b27080a6`. No replay, test post, scheduler
+dispatch, migration, production database write, merge, or deploy is authorized.
 
-## Verified read-only evidence
+## Corrected channel evidence — 27 December 12:20 Riyadh
 
-Muse independently reports that the visible channel still ends at
-[153](https://t.me/Radar_4_Jobs/153), 25 Dec 12:19 Riyadh. The development/browser
-GET of the public channel and messages 151–153 returned HTTP 403; the deployed
-worker's public history access and raw Telegram acknowledgements are **not**
-verified. The Lovable editor in the cloud browser required account access.
-The connected Lovable database was verified enabled, and only aggregate SELECT
-queries against its schema and relevant checkpoints were executed.
+Ahmed relayed Muse's signed-in Telegram Web **read-only** channel inspection of
+[@Radar_4_Jobs](https://t.me/Radar_4_Jobs) after [message
+153](https://t.me/Radar_4_Jobs/153). These six posts were actually observed, not
+missing. Muse observed four genuine opportunities once on 26 evening and one
+genuine opportunity once on 27 morning; no duplicate and no zero report in those
+two slots. Exact live message IDs or raw HTML for the six later posts were not
+supplied; do not invent IDs or claim independent parsing of them.
+
+Independent Lovable database SELECT (27 Dec, read-only) matched all **6/6**
+reported slots with exactly one terminal row and one message each:
+
+| Slot | Muse signed-in channel observation (Riyadh) | DB status | Opportunities | Messages | DB completion (Riyadh) |
+|---|---|---|---:|---:|---|
+| 25 evening | 20:52, 1 opportunity | sent | 1 | 1 | 25 Dec 20:52:05 |
+| 26 morning | 08:40, 0 opportunities (legacy zero) | sent | 0 | 1 | 26 Dec 08:40:11 |
+| 26 article | 09:40, article | sent | 0 | 1 | 26 Dec 09:40:10 |
+| 26 evening | 23:43, 4 genuine opportunities once | sent | 4 | 1 | 26 Dec 23:43:39 |
+| 27 article | 08:40, article | sent | 0 | 1 | 27 Dec 08:40:10 |
+| 27 morning | 10:25, 1 genuine opportunity once | sent | 1 | 1 | 27 Dec 10:25:16 |
+
+Existing already-completed GitHub logs (no rerun) corroborate that
+[digest #277](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52005990908/job/160796980414)
+reported sent 26-evening at 23:43:39 Riyadh (39 discovered, 8 sources OK, 5
+failed), [watchdog #200](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52007249854/job/160800998721)
+at 23:54:27 reported already-handled/skipped collection;
+[digest #281](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52074807559/job/161017612833)
+reported sent 27-morning at 10:25:17 (36 discovered, 9 OK, 4 failed), and
+[watchdog #202](https://github.com/Ahmedmadni/sanad-freelance-radar/actions/runs/52086061266/job/161053679502)
+at 12:10:33 reported already-handled/skipped collection. All four used main,
+contract v1, owner_count=1. The completion times match the connected legacy
+ledger; the logs alone have no Telegram message receipt IDs. Do not infer
+external-publisher exclusivity from either logs or the matching rows.
+
+A fresh GET of the public preview from the isolated computer at 12:35 Riyadh
+returned **HTTP 403**. The exact draft parser probe at 12:39:04 Riyadh also
+returned typed forbidden-403, HTTP status [403], and no observed partial
+receipts: this means unknown history, not that the posts were absent.
+The absent public preview was not absent Telegram posts.
+Public-history access from the deployed worker remains unverified. The older
+evidence below is retained for audit, not a claim of missing delivery.
+
+## Historical 26 December DB and scheduler evidence
 
 One enabled owner preference, configured for two digests per day. UTC data
 converted to Riyadh below; no owner identity, message contents or credentials
@@ -67,11 +106,13 @@ configured channel. The
 then counted the message and marked opportunities notified, without persisting
 the actual Telegram message ID or validating the channel. The
 [preflight](https://github.com/Ahmedmadni/sanad-freelance-radar/blob/a031c55ff254b9258aab6de8ad6d6074bcaaf1f8/src/lib/digest.runner.server.ts#L224-L242)
-skipped sent slots. That gap is proven with synthetic API responses; the
-specific historical underlying cause (wrong destination, incomplete or incorrect
-acknowledgement, later removal, different publisher, etc.) cannot be determined
-without the original response and deployed environment. Do not alter those
-terminal rows or reset opportunity notifications to guess or replay.
+skipped sent slots. That gap is proven with synthetic API responses and is
+a prospective receipt-integrity issue, **not the cause of missing
+delivery**: Muse's corrected channel observation and the six matching terminal
+rows establish that those reported posts were delivered. The historical raw
+Bot API responses and message IDs remain unavailable, so no specific incorrect
+acknowledgement is asserted. Do not alter terminal rows or reset opportunity
+notifications to guess or replay.
 
 ## Fix and alternative to the public HTML 403
 
@@ -107,6 +148,75 @@ terminal rows or reset opportunity notifications to guess or replay.
    absence or authorize a duplicate. No unconditional fail-open; a separate writer
    bypassing the shared DB is not made safe by this fallback.
 
+## Deployment reader and shared-claim verification — current state
+
+- **Production diagnostic cannot safely run now.** The exact main source
+  [radar-cron route](https://github.com/Ahmedmadni/sanad-freelance-radar/blob/a031c55ff254b9258aab6de8ad6d6074bcaaf1f8/src/routes/api/radar-cron.ts)
+  has POST only; `history_check=1` read-only GET exists only in Draft #23.
+  The connected Lovable DB is enabled (Supabase). Read-only
+  `information_schema.columns` confirms `radar_digest_runs` is still the
+  legacy shape: no dispatch_started, observed_message_id, delivery_guard_version,
+  telegram_chat_id or telegram_message_ids; neither radar_channel_slot_locks nor
+  radar_channel_delivery_cutover exists. Therefore the migrated shared claim
+  ledger is **not active in the connected production DB**, and no production
+  GET parser or getChat identity attestation can be claimed. No POST, header
+  trick, production credential, scheduler or production change was attempted.
+- A public-preview-only probe in the existing PR verification workflow runs
+  the exact `readChannelReceipts` parser from the candidate, but permits only
+  GET https://t.me/s/Radar_4_Jobs with optional numeric pagination, no redirects,
+  Bot API or database. It records HTTP status and observed public message IDs
+  if accessible; 403/unverified is explicitly **not** deployed verification.
+  This is a separate isolated GitHub Actions environment, not a Lovable worker.
+  The actual local 403 and the synthetic fixtures use the exact parser and
+  verify the six Muse-reported slot/date/count shapes, preserving positive
+  observations when subsequent pagination returns 403. Fixture IDs 901–906
+  are synthetic, not live IDs.
+- **Publisher inventory from reviewed code:** both GitHub background/watchdog
+  workflows POST the same configured `SANAD_DIGEST_URL` suffix
+  /api/radar-cron; current main and #23 route through runBackgroundRadar.
+  Lovable managed /api/public/radar-cron and the owner-only runDueDigestNow
+  also use runBackgroundRadar and its single supabaseAdmin DB client. This
+  establishes a common code path for these repository-defined digest writers
+  only, conditional on the same actual deployment/database. The logs above
+  establish the existing GitHub writer and watchdog saw the same legacy
+  checkpoints on the two observed slots, but cannot attest every publisher.
+- **Exclusions:** owner-only sendTelegramChannelTest explicitly posts a fixed
+  connection-test message outside digest claims; it must not be invoked
+  during cutover (or this audit). sendTelegramTest uses TELEGRAM_CHAT_ID
+  independently and can send arbitrary alert text; whether that configured
+  chat is private and different from @Radar_4_Jobs is not proved. Neither
+  managed schedule runtime/URL binding, other bot/channel administrators,
+  external scripts, alternate deployments, nor exclusive ownership of the
+  canonical channel have been verified. No credentials were read.
+- Conclusion: **all publishers sharing the migrated claim ledger is not
+  confirmed**, and is false as an assertion about the currently connected
+  schema, which has no migrated lock/cutover table. Muse must establish
+  exclusivity for all digest/article writers and confirm personal alert
+  destination and absence of bypassing writers before any explicit attestation.
+  Do not set all_publishers_share_claim=true on this evidence alone.
+
+## Specific proposed cutoff, not activated
+
+If public history remains 403, propose **28 Dec 2026 08:00 Asia/Riyadh
+(2026-12-28T05:00:00Z)**, the next full-day natural slot, strictly after the
+current review. This is a proposal, not an SQL instruction to execute now. It
+is conditional on Muse approving #22/#23, reviewing and applying migration via
+the authorized owner procedure, proving canonical numeric destination with
+read-only getChat, confirming *every* publisher uses the migrated claim on the
+same DB and any direct/manual and external publishers are excluded, and verifying
+the deployed authenticated GET diagnostic. If any condition is missing before
+that time, choose a strictly future 08:00 or 20:00 natural slot at the actual
+approval time; never backdate and never create a cutover row from this audit.
+The historical six delivered slots plus any other past slots stay terminal or
+withheld, not eligible to replay. No-opportunities produces zero posts, and
+unknown/partial sends remain blocked. Test-only runner regression uses a
+hypothetical approval and a synthetic numeric chat ID for 28 Dec morning:
+before cutoff no POST/collect; 403 after cutoff permits one fresh digest and its
+normal single daily article; a subsequent watchdog call sends nothing. Prior
+27 evening is withheld, confirmed 27 morning remains terminal. This
+demonstrates the alternative under the required preconditions, not live
+production readiness.
+
 ## Rollout still requires Muse/Ahmed
 
 - Review #22 plus this stacked draft as a single ordered stack; do not deploy the
@@ -120,7 +230,7 @@ terminal rows or reset opportunity notifications to guess or replay.
   **only after verifying publisher exclusivity and channel identity** and
   choose a future natural slot. Migration itself creates no cutover row.
   The row can be revoked by the operator; never enable it by default.
-- Do not resend/recover 25 evening, 26 morning or the 26 article from this
+- Do not resend/recover any of the six confirmed delivered reports or articles from this
   incident. Observe the next naturally due slot only. Match its verified
   message ID to the public channel and confirm watchdog does not publish
   another report. If Telegram itself is unavailable or any ack is uncertain,

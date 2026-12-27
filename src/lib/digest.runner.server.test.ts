@@ -461,6 +461,38 @@ describe("background radar digest response contract", () => {
     }
   });
 
+  it("27 Dec confirmed deliveries stay terminal; a hypothetical approved 28 Dec 08:00 Riyadh cutover permits only fresh due slots on 403", async () => {
+    fixture.persist = true;
+    // Test-only ledger; no production calls and no actual cutover approval.
+    for (const slot of ["2026-12-25-evening", "2026-12-26-morning", "2026-12-26-article", "2026-12-26-evening", "2026-12-27-article", "2026-12-27-morning"]) {
+      fixture.completed.set(slot, { status: "sent", started_at: null, message_count: 1 });
+    }
+    fixture.history.mockRejectedValue(new ChannelHistoryForbiddenError());
+    fixture.cutover = {
+      channel_chat_id: "-1001234567890", starts_at: "2026-12-28T05:00:00Z",
+      confirmed_at: "2026-12-27T10:00:00Z", all_publishers_share_claim: true,
+    };
+    await expect(runBackgroundRadar(new Date("2026-12-27T17:10:00Z"))).rejects.toThrow("403");
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect(fixture.collect).not.toHaveBeenCalled();
+    const due = new Date("2026-12-28T05:10:00Z");
+    fixture.pending = [{ opportunity_id: "future-slot-job", title: "Synthetic accountant", source: "Haraj",
+      url: "https://example.test/job", description: "Test", currency: null, budget_min: 0, budget_max: 0,
+      employment: null, work_mode: null, first_seen: due.toISOString() }];
+    const first = await runBackgroundRadar(due);
+    expect(first.history_withheld_slots).toContain("2026-12-27-evening");
+    expect(first.results).toEqual([expect.objectContaining({
+      status: "sent", slot: "2026-12-28-morning", history_mode: "shared-cutover",
+      telegram_message_ids: [700], article_status: "sent", article_message_id: 701,
+    })]);
+    expect(fixture.post).toHaveBeenCalledTimes(2);
+    expect(fixture.completed.has("2026-12-27-evening")).toBe(false);
+    expect(fixture.completed.get("2026-12-27-morning")).toMatchObject({ status: "sent", message_count: 1 });
+    await runBackgroundRadar(due);
+    expect(fixture.post).toHaveBeenCalledTimes(2);
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+  });
+
   it("does not repost a current-slot receipt preserved from a page before later 403", async () => {
     approvedCutover();
     fixture.persist = true;

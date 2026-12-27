@@ -47,6 +47,44 @@ describe("read-only delivery evidence", () => {
     expect(String(fetchMock.mock.calls[0]![0])).toBe("https://t.me/s/Radar_4_Jobs");
     expect(fetchMock.mock.calls[0]![1].method).toBeUndefined();
   });
+  it("parses a synthetic rendering of all six slots reported present by Muse on 27 Dec, retaining positive receipts on later 403", async () => {
+    // The owner supplied dates, counts and article presence, NOT raw HTML or
+    // message IDs. 901–906 are synthetic IDs; none is an asserted live receipt.
+    const zero = "📡 سند | وظائف محاسبة بالسعودية 🇸🇦\n📅 26/12/2026 · التقرير الصباحي\n🎯 0 فرصة جديدة";
+    const article = "📚 مقال اليوم | سند\nSynthetic article";
+    const html = [
+      post(901, "2026-12-25T17:52:00Z", formatDigestParts(items.slice(0, 1), "2026-12-25-evening")[0]!.text),
+      post(902, "2026-12-26T05:40:00Z", zero),
+      post(903, "2026-12-26T06:40:00Z", article),
+      post(904, "2026-12-26T20:43:00Z", formatDigestParts(items.slice(0, 4), "2026-12-26-evening")[0]!.text),
+      post(905, "2026-12-27T05:40:00Z", article),
+      post(906, "2026-12-27T07:25:00Z", formatDigestParts(items.slice(0, 1), "2026-12-27-morning")[0]!.text),
+    ].join("");
+    const expected = new Map([
+      ["2026-12-25-evening", { messageId: 901, opportunities: 1 }],
+      ["2026-12-26-morning", { messageId: 902, opportunities: 0 }],
+      ["2026-12-26-article", { messageId: 903, opportunities: 0 }],
+      ["2026-12-26-evening", { messageId: 904, opportunities: 4 }],
+      ["2026-12-27-article", { messageId: 905, opportunities: 0 }],
+      ["2026-12-27-morning", { messageId: 906, opportunities: 1 }],
+    ]);
+    const slots = [...expected.keys()];
+    const checkAt = new Date("2026-12-27T09:20:00Z");
+    const fetchMock = vi.fn().mockResolvedValueOnce(page(html));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await readChannelReceipts(slots, checkAt)).toEqual(expected);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockReset().mockResolvedValueOnce(page(html)).mockResolvedValueOnce(new Response("blocked", { status: 403 }));
+    try {
+      await readChannelReceipts([...slots, "2026-12-25-morning"], checkAt);
+      throw new Error("Expected 403");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ChannelHistoryForbiddenError);
+      expect((error as ChannelHistoryForbiddenError).observed).toEqual(expected);
+    }
+    expect(fetchMock.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
+  });
+
   it("requires covered history before concluding there is no receipt", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(page(post(151, "2026-12-25T06:40:00Z", "Other")))
