@@ -62,7 +62,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
         if (fixture.persist && patch) {
           if (table === "radar_digest_runs") {
             const current = fixture.completed.get(slot);
-            if (current && ((filters.status && current.status !== filters.status) || (filters.started_at && current.started_at !== filters.started_at))) {
+            if (current && ((filters["status"] && current.status !== filters["status"]) || (filters["started_at"] && current.started_at !== filters["started_at"]))) {
               return resolve(ok);
             }
             if (fixture.failReceiptOnce && patch["telegram_message_ids"]) {

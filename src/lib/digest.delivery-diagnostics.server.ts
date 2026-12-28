@@ -13,7 +13,7 @@ export function githubPublisher(request: Request): RadarPublisher {
   const raw = request.headers.get("X-Sanad-Publisher");
   const path = raw === "github-primary" || raw === "github-watchdog" ? raw : "github-other";
   const runId = request.headers.get("X-Sanad-Run-Id") ?? "";
-  return { path, runId: /^\d{1,20}$/.test(runId) ? runId : undefined };
+  return /^\d{1,20}$/.test(runId) ? { path, runId } : { path };
 }
 
 type LedgerRow = {

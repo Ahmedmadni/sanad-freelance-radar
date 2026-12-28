@@ -53,7 +53,7 @@ describe("authenticated publisher evidence (disposable fixture)", () => {
     expect(result).toMatchObject({ history_status: "forbidden-403", observed: [{ slot, messages: [{ message_id: 961 }] }] });
     expect(githubPublisher(new Request("https://example.test", { headers: {
       "X-Sanad-Publisher": "managed", "X-Sanad-Run-Id": "do not echo",
-    } }))).toEqual({ path: "github-other", runId: undefined });
+    } }))).toEqual({ path: "github-other" });
     expect(f.write).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled();
   });
 });
