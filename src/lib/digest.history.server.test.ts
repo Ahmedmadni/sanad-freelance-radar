@@ -90,6 +90,7 @@ describe("read-only delivery evidence", () => {
     const slot = "2026-12-28-morning";
     const report = formatDigestParts(items.slice(0, 2), slot)[0]!.text;
     const html = [
+      post(959, "2026-12-27T20:00:00Z", "Older coverage boundary"),
       post(960, "2026-12-27T21:20:00Z", "Previous evening"),
       post(961, "2026-12-28T05:10:00Z", report),
       post(962, "2026-12-28T05:40:00Z", "📚 مقال اليوم | سند\nSynthetic article"),
