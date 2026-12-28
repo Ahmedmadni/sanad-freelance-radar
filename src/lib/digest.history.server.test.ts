@@ -85,6 +85,26 @@ describe("read-only delivery evidence", () => {
     expect(fetchMock.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
   });
 
+
+  it("audits two identical morning roots with an article between them, while the send guard retains the earliest", async () => {
+    const slot = "2026-12-28-morning";
+    const report = formatDigestParts(items.slice(0, 2), slot)[0]!.text;
+    const html = [
+      post(960, "2026-12-27T21:20:00Z", "Previous evening"),
+      post(961, "2026-12-28T05:10:00Z", report),
+      post(962, "2026-12-28T05:40:00Z", "📚 مقال اليوم | سند\nSynthetic article"),
+      post(963, "2026-12-28T06:40:00Z", report),
+    ].join("");
+    const audit = new Map<string, { messageId: number; opportunities: number }[]>();
+    const fetchMock = vi.fn().mockResolvedValueOnce(page(html));
+    vi.stubGlobal("fetch", fetchMock);
+    const found = await readChannelReceipts([slot, "2026-12-28-article"], new Date("2026-12-28T09:20:00Z"), audit);
+    expect(found.get(slot)).toEqual({ messageId: 961, opportunities: 2 });
+    expect(audit.get(slot)).toEqual([{ messageId: 961, opportunities: 2 }, { messageId: 963, opportunities: 2 }]);
+    expect(audit.get("2026-12-28-article")).toEqual([{ messageId: 962, opportunities: 0 }]);
+    expect(fetchMock.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
+  });
+
   it("requires covered history before concluding there is no receipt", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(page(post(151, "2026-12-25T06:40:00Z", "Other")))

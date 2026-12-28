@@ -94,7 +94,7 @@ export const runDueDigestNow = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     limitOwnerAction(context.userId, "manual-digest-recovery", 4, 60 * 60_000);
     const { runBackgroundRadar } = await import("./digest.runner.server");
-    const outcome = await runBackgroundRadar();
+    const outcome = await runBackgroundRadar(new Date(), { path: "owner-manual" });
     return {
       ownerCount: outcome.owner_count,
       statuses: outcome.results as Array<{
@@ -108,4 +108,12 @@ export const runDueDigestNow = createServerFn({ method: "POST" })
         sources_partial?: number;
       }>,
     };
+  });
+
+/** Owner-authorized read-only evidence of the manual recovery worker. */
+export const readDigestDeliveryEvidence = createServerFn({ method: "GET" })
+  .middleware([requireOwner])
+  .handler(async () => {
+    const { readPublisherEvidence } = await import("./digest.delivery-diagnostics.server");
+    return readPublisherEvidence({ path: "owner-manual" });
   });

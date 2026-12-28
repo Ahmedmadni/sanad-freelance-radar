@@ -12,6 +12,11 @@ import type { Opportunity } from "./opportunities";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabaseAdmin as any;
 const BATCH_SIZE = 100;
+export type RadarPublisher = {
+  path: "github-primary" | "github-watchdog" | "github-other" | "managed" | "owner-manual" | "unknown";
+  runId?: string;
+};
+const unknownPublisher: RadarPublisher = { path: "unknown" };
 
 type Preference = {
   user_id: string;
@@ -130,7 +135,7 @@ function channelGate(rows: Checkpoint[], now: Date) {
     gates.includes("in-progress") ? "in-progress" as const : null;
 }
 
-async function claimSlot(owner: string, slot: string, now: Date): Promise<boolean> {
+async function claimSlot(owner: string, slot: string, now: Date, publisher: RadarPublisher): Promise<boolean> {
   const rows = await requireOk<Checkpoint[]>(
     await db.from("radar_digest_runs").select(CHECKPOINT_FIELDS).eq("slot_key", slot),
     "Read channel digest state",
@@ -139,7 +144,7 @@ async function claimSlot(owner: string, slot: string, now: Date): Promise<boolea
   const existing = (rows ?? []).find((row) => row.user_id === owner);
   if (existing) {
     let claim = db.from("radar_digest_runs")
-      .update({ status: "sending", started_at: now.toISOString(), error: null, finished_at: null, delivery_guard_version: 1 })
+      .update({ status: "sending", started_at: now.toISOString(), error: null, finished_at: null, delivery_guard_version: 1, publisher_path: publisher.path, publisher_run_id: publisher.runId ?? null })
       .eq("user_id", owner).eq("slot_key", slot).eq("status", existing.status);
     claim = existing.started_at
       ? claim.eq("started_at", existing.started_at)
@@ -150,7 +155,7 @@ async function claimSlot(owner: string, slot: string, now: Date): Promise<boolea
     if (!claimed || claimed.length !== 1) return false;
   } else {
     const { error: insertError } = await db.from("radar_digest_runs")
-      .insert({ user_id: owner, slot_key: slot, status: "sending", started_at: now.toISOString(), delivery_guard_version: 1 });
+      .insert({ user_id: owner, slot_key: slot, status: "sending", started_at: now.toISOString(), delivery_guard_version: 1, publisher_path: publisher.path, publisher_run_id: publisher.runId ?? null });
     if (insertError) {
       if (insertError.code === "23505") return false;
       throw new Error("Claim digest slot: " + insertError.message);
@@ -159,22 +164,27 @@ async function claimSlot(owner: string, slot: string, now: Date): Promise<boolea
   return true;
 }
 
-async function markStatus(owner: string, slot: string, patch: Record<string, unknown>) {
-  const { error } = await db.from("radar_digest_runs")
-    .update(patch).eq("user_id", owner).eq("slot_key", slot);
+/** Fence every state change to the exact acquired lease. An old timed-out
+ * worker must never mark dispatch or overwrite a newer claim. The DB trigger
+ * additionally serializes the dispatch boundary against other owners. */
+async function markStatus(owner: string, slot: string, lease: Date, patch: Record<string, unknown>) {
+  const { data, error } = await db.from("radar_digest_runs")
+    .update(patch).eq("user_id", owner).eq("slot_key", slot)
+    .eq("status", "sending").eq("started_at", lease.toISOString()).select("slot_key");
   if (error) throw new Error("Save digest status: " + error.message);
+  if (!Array.isArray(data) || data.length !== 1) throw new Error("Radar delivery lease lost; no replay");
 }
 
-async function recordObserved(owner: string, slot: string, receipt: ChannelReceipt) {
-  await markStatus(owner, slot, {
+async function recordObserved(owner: string, slot: string, now: Date, receipt: ChannelReceipt) {
+  await markStatus(owner, slot, now, {
     status: "observed", opportunity_count: receipt.opportunities,
     message_count: 1, observed_message_id: receipt.messageId,
     finished_at: new Date().toISOString(), error: null,
   });
 }
 
-async function sendDueDigest(owner: string, slot: string, now: Date) {
-  if (!(await claimSlot(owner, slot, now))) return { status: "in-progress" as const };
+async function sendDueDigest(owner: string, slot: string, now: Date, publisher: RadarPublisher) {
+  if (!(await claimSlot(owner, slot, now, publisher))) return { status: "in-progress" as const };
   let delivered = 0;
   let messageCount = 0;
   const messageIds: number[] = [];
@@ -184,12 +194,12 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
     // have posted while the sources were being collected.
     const { receipt, requiredChatId, history_mode } = await checkReceiptAfterClaim(slot, now);
     if (receipt) {
-      await recordObserved(owner, slot, receipt);
+      await recordObserved(owner, slot, now, receipt);
       return { status: "already-handled" as const, observed_message_id: receipt.messageId };
     }
     const pending = await getPending(owner);
     if (!pending.length) {
-      await markStatus(owner, slot, {
+      await markStatus(owner, slot, now, {
         status: "empty", opportunity_count: 0, message_count: 0,
         finished_at: new Date().toISOString(), error: null,
       });
@@ -206,7 +216,7 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
     for (const part of messages) {
       // Durable intent before the external side effect; a timeout/crash
       // thereafter must not permit an automatic second publication.
-      await markStatus(owner, slot, { dispatch_started: true });
+      await markStatus(owner, slot, now, { dispatch_started: true });
       const accepted = await sender.post(part.text);
       if ((telegramChatId && telegramChatId !== accepted.chatId) || messageIds.includes(accepted.messageId)) {
         throw new Error("Telegram receipt changed destination or repeated a message ID; reconcile before replay");
@@ -216,7 +226,7 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
       messageCount++;
       // Persist the verified receipt before marking opportunities notified.
       // A failure here or later leaves a durable intent, never a blind replay.
-      await markStatus(owner, slot, {
+      await markStatus(owner, slot, now, {
         telegram_chat_id: telegramChatId, telegram_message_ids: messageIds,
         message_count: messageCount, dispatch_started: true,
       });
@@ -229,9 +239,9 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
         );
       }
       delivered += part.ids.length;
-      await markStatus(owner, slot, { opportunity_count: delivered, message_count: messageCount, dispatch_started: false });
+      await markStatus(owner, slot, now, { opportunity_count: delivered, message_count: messageCount, dispatch_started: false });
     }
-    await markStatus(owner, slot, {
+    await markStatus(owner, slot, now, {
       status: "sent", dispatch_started: false, opportunity_count: delivered,
       message_count: messageCount, telegram_chat_id: telegramChatId, telegram_message_ids: messageIds,
       finished_at: new Date().toISOString(), error: null,
@@ -239,11 +249,11 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
     return { status: "sent" as const, opportunities: delivered, telegram_messages: messageCount,
       telegram_message_ids: messageIds, history_mode };
   } catch (error) {
-    await markStatus(owner, slot, {
+    await markStatus(owner, slot, now, {
       status: "failed", opportunity_count: delivered, message_count: messageCount,
       finished_at: new Date().toISOString(),
       error: error instanceof Error ? error.message.slice(0, 250) : "Unknown error",
-    });
+    }).catch(() => undefined);
     throw error;
   }
 }
@@ -254,38 +264,38 @@ async function sendDueDigest(owner: string, slot: string, now: Date) {
  * retries never post it twice. Failures are recorded and retried next run
  * without failing an already-delivered job digest.
  */
-async function sendDailyArticle(owner: string, now: Date) {
+async function sendDailyArticle(owner: string, now: Date, publisher: RadarPublisher) {
   const { day, hour } = riyadhClock(now);
   if (hour < 8) return { status: "not-due" as const, slot: day + "-article" };
   const slot = day + "-article";
-  if (!(await claimSlot(owner, slot, now))) {
+  if (!(await claimSlot(owner, slot, now, publisher))) {
     return { status: "already-handled" as const, slot };
   }
   try {
     const { receipt, requiredChatId, history_mode } = await checkReceiptAfterClaim(slot, now);
     if (receipt) {
-      await recordObserved(owner, slot, receipt);
+      await recordObserved(owner, slot, now, receipt);
       return { status: "already-handled" as const, slot };
     }
     const message = await buildDailyArticleMessage(day);
     if (!message) {
-      await markStatus(owner, slot, {
+      await markStatus(owner, slot, now, {
         status: "empty", opportunity_count: 0, message_count: 0,
         finished_at: new Date().toISOString(), error: null,
       });
       return { status: "not-started" as const, slot };
     }
     const sender = await prepareTelegramChannelSender(requiredChatId);
-    await markStatus(owner, slot, { dispatch_started: true });
+    await markStatus(owner, slot, now, { dispatch_started: true });
     const accepted = await sender.post(message);
-    await markStatus(owner, slot, {
+    await markStatus(owner, slot, now, {
       status: "sent", dispatch_started: false, opportunity_count: 0, message_count: 1,
       telegram_chat_id: accepted.chatId, telegram_message_ids: [accepted.messageId],
       finished_at: new Date().toISOString(), error: null,
     });
     return { status: "sent" as const, slot, message_id: accepted.messageId, history_mode };
   } catch (error) {
-    await markStatus(owner, slot, {
+    await markStatus(owner, slot, now, {
       status: "failed", opportunity_count: 0, message_count: 0,
       finished_at: new Date().toISOString(),
       error: error instanceof Error ? error.message.slice(0, 250) : "Unknown error",
@@ -298,7 +308,7 @@ async function sendDailyArticle(owner: string, now: Date) {
  * Recoverable twice-daily server-side scan. GitHub Actions invokes it
  * with a separate cron credential; it is NOT a browser-accessible server function.
  */
-export async function runBackgroundRadar(now = new Date()) {
+export async function runBackgroundRadar(now = new Date(), publisher: RadarPublisher = unknownPublisher) {
   // Broadcast only the confirmed owner’s single report; avoid duplicate posts
   // if extra Auth accounts or preferences are ever added to the database.
   const expectedId = process.env["SANAD_OWNER_USER_ID"]?.trim();
@@ -394,8 +404,8 @@ export async function runBackgroundRadar(now = new Date()) {
       if (historyWithheldSlots.has(slot)) continue;
       const receipt = receipts.get(slot);
       if (!receipt) { unhandled.push(slot); continue; }
-      const claimed = await claimSlot(config.user_id, slot, now);
-      if (claimed) await recordObserved(config.user_id, slot, receipt);
+      const claimed = await claimSlot(config.user_id, slot, now, publisher);
+      if (claimed) await recordObserved(config.user_id, slot, now, receipt);
       observed.push({
         status: "already-handled", slot, observed_message_id: receipt.messageId,
         discovered: 0, sources_ok: 0, sources_failed: 0,
@@ -403,7 +413,7 @@ export async function runBackgroundRadar(now = new Date()) {
       });
     }
     if (!unhandled.length) {
-      const article = await sendDailyArticle(config.user_id, now);
+      const article = await sendDailyArticle(config.user_id, now, publisher);
       if (observed.length) {
         results.push(...observed.map((row) => ({
           ...row, article_status: article.status, article_slot: article.slot,
@@ -450,7 +460,7 @@ export async function runBackgroundRadar(now = new Date()) {
     // Keep article outcomes as metadata: scheduler gates validate digest statuses only.
     const digestResults = [];
     for (const slot of unhandled) {
-      const summary = await sendDueDigest(config.user_id, slot, now);
+      const summary = await sendDueDigest(config.user_id, slot, now, publisher);
       digestResults.push({
         ...summary,
         discovered: opportunities.length,
@@ -471,7 +481,7 @@ export async function runBackgroundRadar(now = new Date()) {
         skipped_collection: false,
       });
     }
-    const article = await sendDailyArticle(config.user_id, now);
+    const article = await sendDailyArticle(config.user_id, now, publisher);
     results.push(
       ...[...observed, ...digestResults].map((digest) => ({
         ...digest,

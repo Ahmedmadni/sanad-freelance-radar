@@ -11,6 +11,7 @@ const username = "Radar_4_Jobs";
 const checkedSlots = [
   "2026-12-25-evening", "2026-12-26-morning", "2026-12-26-article",
   "2026-12-26-evening", "2026-12-27-article", "2026-12-27-morning",
+  "2026-12-27-evening", "2026-12-28-morning", "2026-12-28-article",
 ];
 const now = new Date();
 const responseStatuses: number[] = [];
@@ -36,15 +37,23 @@ function summarize(receipts: ReadonlyMap<string, { messageId: number; opportunit
     slot, message_id: receipt.messageId, opportunities: receipt.opportunities,
   }));
 }
+const audit = new Map<string, { messageId: number; opportunities: number }[]>();
+function summarizeAll() {
+  return [...audit].map(([slot, receipts]) => ({
+    slot, messages: receipts.map(receipt => ({ message_id: receipt.messageId, opportunities: receipt.opportunities })),
+  }));
+}
 try {
-  const receipts = await readChannelReceipts(checkedSlots, now);
+  const receipts = await readChannelReceipts(checkedSlots, now, audit);
   console.log(JSON.stringify({ probe: "public-preview-only", checked_at: now.toISOString(),
     history_status: "verified", checked_slots: checkedSlots, observed: summarize(receipts),
+    observed_all: summarizeAll(), duplicate_primary_headers: summarizeAll().filter(row => row.messages.length > 1),
     http_statuses: responseStatuses, deployment_worker_verified: false }));
 } catch (error) {
   console.log(JSON.stringify({ probe: "public-preview-only", checked_at: now.toISOString(),
     history_status: error instanceof ChannelHistoryForbiddenError ? "forbidden-403" : "unverified",
     checked_slots: checkedSlots,
     observed_partial: error instanceof ChannelHistoryForbiddenError ? summarize(error.observed) : [],
+    observed_all: summarizeAll(), duplicate_primary_headers: summarizeAll().filter(row => row.messages.length > 1),
     http_statuses: responseStatuses, deployment_worker_verified: false }));
 }

@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   verifyDestination: vi.fn(),
   prepareSender: vi.fn(),
   nextMessage: 700,
+  failReceiptOnce: false,
   history: vi.fn(),
   collect: vi.fn(),
   article: vi.fn(),
@@ -27,11 +28,12 @@ vi.mock("@/integrations/supabase/client.server", () => {
   function from(table: string) {
     let slot = "";
     let patch: Record<string, unknown> | undefined;
+    const filters: Record<string, string> = {};
     let ids: string[] = [];
     let slots: string[] = [];
     const query = {
       select: () => query,
-      eq: (key: string, value: string) => { if (key === "slot_key") slot = value; return query; },
+      eq: (key: string, value: string) => { if (key === "slot_key") slot = value; filters[key] = value; return query; },
       is: () => query,
       order: () => query,
       in: (key: string, values: string[]) => { if (key === "opportunity_id") ids = values; if (key === "slot_key") slots = values; return query; },
@@ -51,15 +53,24 @@ vi.mock("@/integrations/supabase/client.server", () => {
         data: table === "radar_channel_delivery_cutover" ? fixture.cutover :
           fixture.persist ? fixture.completed.get(slot) ?? null : null, error: null,
       }),
-      insert: (row: { slot_key: string; status: string }) => {
-        if (fixture.persist) fixture.completed.set(row.slot_key, { status: row.status, started_at: null });
+      insert: (row: { slot_key: string; status: string; started_at: string; publisher_path?: string }) => {
+        if (fixture.persist) fixture.completed.set(row.slot_key, { ...row });
         return ok;
       },
-      then: (resolve: (result: { data: unknown; error: null }) => unknown) => {
+      then: (resolve: (result: { data: unknown; error: null | { message: string } }) => unknown) => {
+        if (patch && table === "radar_digest_runs" && !fixture.persist) return resolve({ data: [{ slot_key: slot }], error: null });
         if (fixture.persist && patch) {
           if (table === "radar_digest_runs") {
             const current = fixture.completed.get(slot);
+            if (current && ((filters.status && current.status !== filters.status) || (filters.started_at && current.started_at !== filters.started_at))) {
+              return resolve(ok);
+            }
+            if (fixture.failReceiptOnce && patch["telegram_message_ids"]) {
+              fixture.failReceiptOnce = false;
+              return resolve({ data: [], error: { message: "fixture durable receipt write failed" } });
+            }
             fixture.completed.set(slot, { status: current?.status ?? "sending", started_at: current?.started_at ?? null, ...current, ...patch });
+            return resolve({ data: [{ slot_key: slot }], error: null });
           }
           if (table === "radar_found_opportunities" && patch["notified_at"]) {
             fixture.pending = fixture.pending.filter((row) => !ids.includes(row.opportunity_id));
@@ -123,6 +134,7 @@ describe("background radar digest response contract", () => {
     fixture.completed.clear();
     fixture.cutover = null;
     fixture.nextMessage = 700;
+    fixture.failReceiptOnce = false;
     fixture.verifyDestination.mockReset().mockResolvedValue({ chatId: "-1001234567890", username: "Radar_4_Jobs" });
     fixture.prepareSender.mockReset().mockImplementation(async () => ({ post: fixture.post }));
     fixture.history.mockReset().mockResolvedValue(new Map());
@@ -406,6 +418,53 @@ describe("background radar digest response contract", () => {
     expect(fixture.post).toHaveBeenCalledTimes(1);
   });
 
+
+  it("reproduces 28 Dec 08:10/08:40/09:40: accepted digest with lost receipt never sends again, including during article", async () => {
+    const first = new Date("2026-12-28T05:10:00Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(first, 2).filter((s) => s.startsWith("2026-12-27"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null, message_count: 1 });
+    }
+    fixture.pending = ["first", "second"].map(id => ({
+      opportunity_id: id, title: "Synthetic accountant", source: "Haraj",
+      url: "https://example.test/" + id, description: "Test", currency: null,
+      budget_min: 0, budget_max: 0, employment: null, work_mode: null, first_seen: first.toISOString(),
+    }));
+    fixture.failReceiptOnce = true;
+    await expect(runBackgroundRadar(first, { path: "managed" })).rejects.toThrow("durable receipt write failed");
+    expect(fixture.completed.get("2026-12-28-morning")).toMatchObject({
+      status: "failed", dispatch_started: true, publisher_path: "managed",
+    });
+    expect(fixture.pending).toHaveLength(2); // No premature notified_at.
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+    const article = await runBackgroundRadar(new Date("2026-12-28T05:40:00Z"), { path: "managed" });
+    expect(article.results[0]).toMatchObject({ status: "in-progress", article_status: "sent" });
+    const retry = await runBackgroundRadar(new Date("2026-12-28T06:40:00Z"), { path: "github-watchdog", runId: "999" });
+    expect(retry.results[0]).toMatchObject({ status: "in-progress", article_status: "already-handled" });
+    expect(fixture.post).toHaveBeenCalledTimes(2); // Exactly one digest + one article.
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+    expect(fixture.pending).toHaveLength(2);
+  });
+
+  it("a reclaimed same-owner lease cannot dispatch or mark the replacement failed", async () => {
+    const first = new Date("2026-12-28T05:10:00Z");
+    fixture.persist = true;
+    for (const slot of recoverableDigestSlots(first, 2).filter((s) => s.startsWith("2026-12-27"))) {
+      fixture.completed.set(slot, { status: "sent", started_at: null });
+    }
+    fixture.pending = [{ opportunity_id: "lease", title: "Synthetic accountant", source: "Haraj",
+      url: "https://example.test/lease", description: "Test", currency: null, budget_min: 0, budget_max: 0,
+      employment: null, work_mode: null, first_seen: first.toISOString() }];
+    const replacement = "2026-12-28T06:40:00.000Z";
+    fixture.prepareSender.mockImplementationOnce(async () => {
+      fixture.completed.set("2026-12-28-morning", { status: "sending", started_at: replacement });
+      return { post: fixture.post };
+    });
+    await expect(runBackgroundRadar(first)).rejects.toThrow("lease lost");
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect(fixture.completed.get("2026-12-28-morning")).toMatchObject({ status: "sending", started_at: replacement });
+  });
+
   it("flags the historical 25 evening and 26 morning terminal rows as unverified without replaying them", async () => {
     const checkTime = new Date("2026-12-26T09:20:00Z");
     fixture.checkpoints = [...recoverableDigestSlots(checkTime, 2), "2026-12-26-article"].map(slot_key => ({ slot_key, status: "sent", message_count: 1 }));
@@ -491,6 +550,27 @@ describe("background radar digest response contract", () => {
     await runBackgroundRadar(due);
     expect(fixture.post).toHaveBeenCalledTimes(2);
     expect(fixture.collect).toHaveBeenCalledTimes(1);
+  });
+
+
+  it("conditional 29 Dec 20:00 Riyadh cutover is never backdated to 28 Dec and never permits the earlier 29 Dec morning", async () => {
+    fixture.persist = true;
+    fixture.cutover = {
+      channel_chat_id: "-1001234567890", starts_at: "2026-12-29T17:00:00Z",
+      confirmed_at: "2026-12-29T15:00:00Z", all_publishers_share_claim: true,
+    };
+    fixture.history.mockRejectedValue(new ChannelHistoryForbiddenError());
+    await expect(runBackgroundRadar(new Date("2026-12-29T16:59:59Z"))).rejects.toThrow("403");
+    expect(fixture.post).not.toHaveBeenCalled();
+    const evening = new Date("2026-12-29T17:10:00Z");
+    fixture.pending = [{ opportunity_id: "later-evening", title: "Synthetic accountant", source: "Haraj",
+      url: "https://example.test/later-evening", description: "Test", currency: null, budget_min: 0, budget_max: 0,
+      employment: null, work_mode: null, first_seen: evening.toISOString() }];
+    const first = await runBackgroundRadar(evening, { path: "managed" });
+    expect(first.history_withheld_slots).toContain("2026-12-29-morning");
+    expect(first.results).toEqual([expect.objectContaining({ status: "sent", slot: "2026-12-29-evening", history_mode: "shared-cutover" })]);
+    await runBackgroundRadar(new Date("2026-12-29T18:40:00Z"), { path: "github-watchdog", runId: "999" });
+    expect(fixture.post).toHaveBeenCalledTimes(1);
   });
 
   it("does not repost a current-slot receipt preserved from a page before later 403", async () => {

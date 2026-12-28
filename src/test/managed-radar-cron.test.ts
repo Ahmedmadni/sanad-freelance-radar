@@ -11,14 +11,16 @@ describe("Lovable Cloud managed radar scheduler security", () => {
     expect(managed).toContain("POST: async");
     expect(managed).toContain("authenticateCronRequest(request)");
     expect(managed).toContain("if (rejected) return rejected");
-    expect(managed).not.toContain("GET: async");
+    expect(managed).toContain("GET: async");
+    expect(managed).toContain('searchParams.get("publisher_check") !== "1"');
+    expect(managed).toContain('readPublisherEvidence({ path: "managed" })');
     expect(managed).not.toContain("SANAD_DIGEST_CRON_SECRET");
     expect(managed).not.toContain("TELEGRAM_BOT_TOKEN");
   });
 
   it("reuses the checkpointed background radar without duplicate delivery logic", () => {
     expect(managed).toContain('import("@/lib/digest.runner.server")');
-    expect(managed).toContain("await runBackgroundRadar()");
+    expect(managed).toContain('await runBackgroundRadar(new Date(), { path: "managed" })');
     expect(logic).toContain("const missing = candidates.filter(");
     expect(logic).toContain('if (!unhandled.length)');
     expect(logic).toContain('readChannelReceipts([...missing, ...uncertain], now)');

@@ -92,7 +92,12 @@ async function publicUsername(): Promise<string> {
  * Every delivery path must additionally share the database claim; public
  * history alone cannot make an independent, uncoordinated writer atomic.
  */
-export async function readChannelReceipts(slots: string[], now: Date): Promise<Map<string, ChannelReceipt>> {
+/** Optional audit sink contains all visible primary headers per slot. It
+ * never changes the conservative earliest-receipt replay guard. Continuing
+ * multipart messages have a distinct header and are not duplicate roots. */
+export async function readChannelReceipts(slots: string[], now: Date,
+  audit?: Map<string, ChannelReceipt[]>,
+): Promise<Map<string, ChannelReceipt>> {
   const receipts = new Map<string, ChannelReceipt>();
   if (!slots.length) return receipts;
   const username = await publicUsername();
@@ -128,9 +133,15 @@ export async function readChannelReceipts(slots: string[], now: Date): Promise<M
     }
     for (const post of posts) for (const slot of slots) {
       const receipt = identifyReceipt(post, slot);
+      if (receipt && audit) {
+        const previous = audit.get(slot) ?? [];
+        if (!previous.some((entry) => entry.messageId === receipt.messageId)) {
+          audit.set(slot, [...previous, receipt].sort((a, b) => a.messageId - b.messageId));
+        }
+      }
       if (receipt && (!receipts.has(slot) || receipts.get(slot)!.messageId > receipt.messageId)) receipts.set(slot, receipt);
     }
-    if (receipts.size === slots.length || oldest.at < earliest) return receipts;
+    if ((!audit && receipts.size === slots.length) || oldest.at < earliest) return receipts;
     before = oldest.id;
   }
   throw new Error("Channel history does not cover the requested slots; digest recovery withheld");

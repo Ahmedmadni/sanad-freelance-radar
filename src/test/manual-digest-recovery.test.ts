@@ -10,7 +10,8 @@ describe("owner-only missed report recovery", () => {
     expect(action).toContain(".middleware([requireOwner])");
     expect(action).toContain('limitOwnerAction(context.userId, "manual-digest-recovery"');
     expect(action).toContain('import("./digest.runner.server")');
-    expect(action).toContain("await runBackgroundRadar()");
+    expect(action).toContain('await runBackgroundRadar(new Date(), { path: "owner-manual" })');
+    expect(action).toContain('readPublisherEvidence({ path: "owner-manual" })');
     expect(action).not.toContain("TELEGRAM_CHAT_ID");
     expect(action).not.toContain("TELEGRAM_CHANNEL_ID");
     expect(action).not.toContain("TELEGRAM_BOT_TOKEN");
