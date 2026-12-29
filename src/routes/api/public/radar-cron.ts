@@ -12,6 +12,20 @@ import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 export const Route = createFileRoute("/api/public/radar-cron")({
   server: {
     handlers: {
+      // Staged non-publishing probe. POST remains unchanged.
+      GET: async ({ request }) => {
+        const rejected = await authenticateCronRequest(request);
+        if (rejected) return rejected;
+        if (request.method !== "GET" || new URL(request.url).searchParams.get("publisher_binding_check") !== "1") {
+          return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+        }
+        try {
+          const { readPublisherProbe } = await import("@/lib/publisher-evidence.server");
+          return Response.json(await readPublisherProbe("managed"), { headers: { "Cache-Control": "no-store", "Vary": "Authorization" } });
+        } catch {
+          return Response.json({ error: "Publisher evidence unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+        }
+      },
       POST: async ({ request }) => {
         const rejected = await authenticateCronRequest(request);
         if (rejected) return rejected;
