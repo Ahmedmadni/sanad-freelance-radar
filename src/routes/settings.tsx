@@ -14,6 +14,7 @@ import { useSettings, type Source } from "@/lib/settings";
 import { sendTelegramTest } from "@/lib/ai.functions";
 import { sendTelegramChannelTest } from "@/lib/telegram-channel.functions";
 import { getDigestConfig, saveDigestConfig, runDueDigestNow } from "@/lib/digest.functions";
+import { readOwnerPublisherBinding } from "@/lib/publisher-evidence.functions";
 import { matchesKeywords } from "@/lib/opportunities";
 import { useLiveSources } from "@/lib/use-live-sources";
 import { PwaInstall } from "@/components/PwaInstall";
@@ -50,6 +51,21 @@ function SettingsPage() {
   const loadDigest = useServerFn(getDigestConfig);
   const saveDigest = useServerFn(saveDigestConfig);
   const recoverDigest = useServerFn(runDueDigestNow);
+  const inspectBinding = useServerFn(readOwnerPublisherBinding);
+  const [bindingBusy, setBindingBusy] = useState(false);
+  const [bindingEvidence, setBindingEvidence] = useState("");
+  async function inspectPublisherBinding() {
+    setBindingBusy(true);
+    setBindingEvidence("");
+    try {
+      const result = await inspectBinding({ data: {} });
+      setBindingEvidence(JSON.stringify(result, null, 2));
+    } catch {
+      toast.error("تعذر قراءة أدلة بيئة الناشر");
+    } finally {
+      setBindingBusy(false);
+    }
+  }
   const [digestEnabled, setDigestEnabled] = useState(true);
   const [digestFrequency, setDigestFrequency] = useState<1 | 2>(1);
   const [digestBusy, setDigestBusy] = useState(false);
@@ -213,6 +229,14 @@ function SettingsPage() {
             </div>
           </div>
         )}
+      </Card>
+
+      <Card title="تشخيص بيئة الناشر — قراءة فقط" desc="هذا الفحص لا يجمع الفرص ولا يطالب بموعد ولا يرسل رسائل ولا يفعّل القطع.">
+        <Button variant="outline" disabled={bindingBusy} onClick={() => void inspectPublisherBinding()}>
+          {bindingBusy && <Loader2 className="size-4 animate-spin" />}
+          قراءة أدلة بيئة الناشر والدفتر والقناة دون إرسال
+        </Button>
+        {bindingEvidence && <pre dir="ltr" className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg border p-3 text-xs">{bindingEvidence}</pre>}
       </Card>
 
       <Card title="قناة سند العامة — الوجهة الأساسية" desc="كل من ينضم إلى القناة سيشاهد تقارير الفرص، دون الحاجة إلى تسجيل حساب في الموقع أو استقبال رسالة خاصة من البوت.">

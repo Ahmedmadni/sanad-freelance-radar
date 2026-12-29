@@ -11,7 +11,9 @@ describe("Lovable Cloud managed radar scheduler security", () => {
     expect(managed).toContain("POST: async");
     expect(managed).toContain("authenticateCronRequest(request)");
     expect(managed).toContain("if (rejected) return rejected");
-    expect(managed).not.toContain("GET: async");
+    expect(managed).toContain("GET: async");
+    expect(managed).toContain("publisher_binding_check");
+    expect(managed).toContain("readPublisherProbe");
     expect(managed).not.toContain("SANAD_DIGEST_CRON_SECRET");
     expect(managed).not.toContain("TELEGRAM_BOT_TOKEN");
   });
