@@ -265,3 +265,53 @@ export function formatDigestParts(
     return { text, ids: group.ids };
   });
 }
+
+/** Typed 403 is the ONLY public-history error eligible for fresh-slot
+ * fallback. Unknown parser, freshness or pagination errors stay closed. */
+export class ChannelHistoryForbiddenError extends Error {
+  readonly observed: ReadonlyMap<string, { messageId: number; opportunities: number }>;
+  constructor(observed = new Map<string, { messageId: number; opportunities: number }>()) {
+    super("Public channel history HTTP 403; digest recovery withheld");
+    this.name = "ChannelHistoryForbiddenError";
+    // Positives from already verified pages remain evidence even when a
+    // later pagination request is blocked. Never turn them into absence.
+    this.observed = new Map(observed);
+  }
+}
+
+export type SharedChannelCutover = {
+  channel_chat_id: string;
+  starts_at: string;
+  confirmed_at: string;
+  all_publishers_share_claim: boolean;
+};
+
+function slotDueAt(slot: string) {
+  const match = /^(\d{4}-\d{2}-\d{2})-(morning|evening|article)$/.exec(slot);
+  if (!match) return NaN;
+  return Date.parse(match[1] + (match[2] === "evening" ? "T20:00:00+03:00" : "T08:00:00+03:00"));
+}
+
+/** A cutover cannot cover any natural slot due before its future start. */
+export function cutoverCoversSlot(slot: string, now: Date, cutover: SharedChannelCutover | null) {
+  if (!cutover || cutover.all_publishers_share_claim !== true ||
+      !/^-100\d{5,}$/.test(cutover.channel_chat_id)) return false;
+  const confirmed = Date.parse(cutover.confirmed_at);
+  const starts = Date.parse(cutover.starts_at);
+  if (!Number.isFinite(confirmed) || !Number.isFinite(starts) ||
+      confirmed >= starts || confirmed > now.getTime() || starts > now.getTime()) return false;
+  const { day, hour } = riyadhClock(new Date(starts));
+  if ((hour !== 8 && hour !== 20) || starts !== slotDueAt(day + (hour === 20 ? "-evening" : "-morning"))) return false;
+  const due = slotDueAt(slot);
+  return Number.isFinite(due) && due >= starts;
+}
+
+/** HTTP 403 fallback only for a naturally due current Riyadh slot. It
+ * cannot bless any earlier report, not-yet-due report or yesterday's replay. */
+export function freshCutoverSlot(slot: string, now: Date, cutover: SharedChannelCutover | null) {
+  if (!cutoverCoversSlot(slot, now, cutover)) return false;
+  const { day, hour } = riyadhClock(now);
+  return slot === day + "-article" ? hour >= 8 :
+    slot === day + "-morning" ? hour >= 8 && hour < 20 :
+    slot === day + "-evening" ? hour >= 20 : false;
+}
