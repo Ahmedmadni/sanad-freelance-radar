@@ -446,6 +446,66 @@ describe("background radar digest response contract", () => {
     expect(fixture.pending).toHaveLength(2);
   });
 
+
+  it("30 Dec 08:40/09:10/09:40/11:03: blocks a partially repeated morning and an empty follow-up after a lost receipt", async () => {
+    // Synthetic mocked reproduction of the reported 3 -> 5 (same 3 + 2) -> 0
+    // count sequence. No actual Telegram IDs, HTTP requests, or production data.
+    const first = new Date("2026-12-30T05:40:00Z");
+    const slot = "2026-12-30-morning";
+    fixture.persist = true;
+    for (const prior of recoverableDigestSlots(first, 2).filter((s) => s.startsWith("2026-12-29"))) {
+      fixture.completed.set(prior, { status: "sent", started_at: null, message_count: 1 });
+    }
+    const opportunity = (id: string) => ({
+      opportunity_id: id, title: "Synthetic accountant " + id, source: "Haraj",
+      url: "https://example.test/" + id, description: "Test", currency: null,
+      budget_min: 0, budget_max: 0, employment: null, work_mode: null, first_seen: first.toISOString(),
+    });
+    const initial = ["a", "b", "c"].map(opportunity);
+    fixture.pending = [...initial];
+    fixture.failReceiptOnce = true;
+    await expect(runBackgroundRadar(first, { path: "managed" })).rejects.toThrow("durable receipt write failed");
+    expect(fixture.completed.get(slot)).toMatchObject({ status: "failed", dispatch_started: true, publisher_path: "managed" });
+    expect(fixture.pending).toHaveLength(3);
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+
+    const article = await runBackgroundRadar(new Date("2026-12-30T06:10:00Z"), { path: "managed" });
+    expect(article.results[0]).toMatchObject({ status: "in-progress", article_status: "sent" });
+
+    // Emulate two additional pending records made available before the next
+    // publisher. The three unacknowledged records remain pending.
+    fixture.pending = [...initial, opportunity("d"), opportunity("e")];
+    const second = await runBackgroundRadar(new Date("2026-12-30T06:40:00Z"), { path: "managed" });
+    expect(second.results[0]).toMatchObject({ status: "in-progress", article_status: "already-handled" });
+    expect(fixture.pending).toHaveLength(5);
+    expect(fixture.post).toHaveBeenCalledTimes(2); // one digest and one article
+
+    // A zero eligible queue cannot make the ambiguous morning slot replayable.
+    fixture.pending = [];
+    const later = await runBackgroundRadar(new Date("2026-12-30T08:03:00Z"), { path: "github-primary", runId: "synthetic" });
+    expect(later.results[0]).toMatchObject({ status: "in-progress", article_status: "already-handled" });
+    expect(fixture.collect).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(2);
+    expect(fixture.completed.get(slot)).toMatchObject({ status: "failed", dispatch_started: true, publisher_path: "managed" });
+  });
+
+  it("30 Dec counted sending checkpoint after timeout cannot become a zero-opportunity sent row after lease expiry", async () => {
+    const now = new Date("2026-12-30T08:03:00Z");
+    const slot = "2026-12-30-morning";
+    fixture.persist = true;
+    for (const prior of recoverableDigestSlots(now, 2).filter((s) => s.startsWith("2026-12-29"))) {
+      fixture.completed.set(prior, { status: "sent", started_at: null, message_count: 1 });
+    }
+    fixture.completed.set("2026-12-30-article", { status: "sent", started_at: null, message_count: 1 });
+    const counted = { status: "sending", started_at: "2026-12-30T06:40:06.400Z", message_count: 1, opportunity_count: 5 };
+    fixture.completed.set(slot, counted);
+    const outcome = await runBackgroundRadar(now, { path: "github-primary", runId: "synthetic" });
+    expect(outcome.results[0]).toMatchObject({ status: "in-progress", article_status: "already-handled", skipped_collection: true });
+    expect(fixture.completed.get(slot)).toEqual(counted);
+    expect(fixture.collect).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
   it("a reclaimed same-owner lease cannot dispatch or mark the replacement failed", async () => {
     const first = new Date("2026-12-28T05:10:00Z");
     fixture.persist = true;
