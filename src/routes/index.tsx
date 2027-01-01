@@ -20,6 +20,7 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "رادار فرص المحاسبة" },
       { property: "og:description", content: "لوحة متابعة فرص المحاسبة للمحاسب المستقل مع مولد عروض ذكي." },
       { property: "og:type", content: "website" },
+      { property: "og:locale", content: "ar_SA" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
