@@ -37,6 +37,15 @@ function Feed() {
       </div>
       <SourcesStatus q={q} />
       {q.isLoading && <p className="py-16 text-center text-muted-foreground">جارٍ جلب الفرص الحقيقية...</p>}
+      {!q.isLoading && !q.isError && q.data?.items.length === 0 && (
+        <div role="status" className="rounded-xl border border-dashed bg-card px-6 py-12 text-center">
+          <h2 className="font-semibold">لا توجد فرص متاحة حالياً</h2>
+          <p className="mt-2 text-sm text-muted-foreground">لم نعثر على فرص من المصادر الآن. يمكنك التحديث بعد قليل للتحقق من جديد.</p>
+          <Button variant="outline" size="sm" className="mt-5" onClick={() => q.refetch()} disabled={q.isFetching}>
+            تحديث القائمة
+          </Button>
+        </div>
+      )}
       <div className="grid gap-4">
         {q.data?.items.map((o) => <OpportunityCard key={o.id} o={o} settings={settings} />)}
       </div>
